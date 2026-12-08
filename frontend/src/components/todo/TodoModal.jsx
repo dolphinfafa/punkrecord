@@ -142,11 +142,11 @@ export default function TodoModal({ isOpen, onClose, onSubmit, initialData = nul
     if (!isOpen) return null;
 
     return (
-        <div className="modal-overlay" onClick={onClose}>
-            <div className="modal-content todo-editor" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-overlay task-editor-overlay" onClick={e => e.stopPropagation()}>
+            <div className="modal-content todo-editor" role="dialog" aria-modal="true" aria-label={mode === 'create' ? '新建任务' : '编辑任务'}>
                 <div className="modal-header">
                     <h2>{mode === 'create' ? '新建任务' : '编辑任务'}</h2>
-                    <button className="modal-close-btn" onClick={onClose}><X size={20} /></button>
+                    <button type="button" className="modal-close-btn" aria-label="关闭" onClick={onClose} disabled={loading}><X size={20} /></button>
                 </div>
 
                 <form onSubmit={handleSubmit} className="modal-body">

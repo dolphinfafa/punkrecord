@@ -2,6 +2,8 @@
 
 每次功能更新必须同步相关测试代码和本目录用例。未执行的项目明确写“未验证”，不得以构建成功替代业务验收。
 
+2.1.3 发布范围与测试见 [版本说明](../../updates/2.1.3.md) 和 [工作记录](../../milestone/2026-12-08.md)；重点回归 L0 奖励预览、任务弹窗及会议 MCP。
+
 2.1.2 当日早会考勤及发布见 [工作记录](../../milestone/2026-11-24.md) 和 [当日测试报告](report-2026-11-24.md)。后端运行 `tests/test_daily_attendance_roster.py`；浏览器使用 `BROWSER_ATTENDANCE_FIXTURE=1` 启动本机隔离 fixture，再运行 `node scripts/test-daily-attendance-ui.cjs`。模拟总结，无真实 LLM 或业务扣款。
 
 2.1.1部署见 [2026-11-17 测试报告](report-2026-11-17.md)，当时迁移头为 `20261117_0001`。
@@ -33,6 +35,8 @@
 
 考勤触发和工资权限更新还需运行 `tests/test_summary_attendance.py` 与 `tests/test_beli_workflow.py`。前者用内存LLM模拟成功、失败和并发，不调用真实模型；验证总结、考勤和余额的事务一致性。
 
+会议 MCP 更新须运行 `tests/test_mcp_meeting_tools.py`、`tests/test_mcp_todo_tools.py`、`tests/test_summary_attendance.py` 和 `tests/test_daily_attendance_roster.py`。使用真实 MCP JSON-RPC、隔离 SQLite 与合成 Agent Token，模拟模型、ASR 和存储，不上传真实资料或写业务库；部署开发后再核对 `mcp-info` 与 `tools/list` 的 47 个工具。
+
 在 `frontend/` 执行 `npm run build`。构建产物用于验证，不提交 `dist/`。
 
 MySQL 行锁并发验证：在本地开发 MySQL、账号具有临时建库权限时，执行：
@@ -56,6 +60,8 @@ PUNKRECORD_MYSQL_TESTS=1 /opt/miniconda3/envs/punkrecord/bin/python -m pytest -q
 9. 第三轮反馈执行 `node scripts/test-feedback-layout-ui.cjs`，同样使用全新临时服务；覆盖1440/1330/390px长文本、图片预览、阶段备注规范化/422恢复、Bug共享分页及URL历史。仅图片下载响应使用合成PNG，业务API仍走隔离SQLite；不向真实存储上传图片。截图为 `/tmp/punkrecord-ui/feedback3-*.png`。
 10. 待办详情执行 `node scripts/test-todo-details-ui.cjs`，全新临时服务，覆盖1440/390px描述与备注空态、单字段、旧Bug备注、显式清空、编辑保存刷新、Bug新建/编辑与团队待办同步。接口自动化为 `backend/tests/test_todo_details.py`，截图为 `/tmp/punkrecord-ui/todo-details-*.png`。
 11. 员工工资执行 `node scripts/test-employee-salary-ui.cjs`，使用本机临时服务，覆盖1440/390px管理员、非管理员L0和普通员工。L0测试角色只有 `iam.read`，验证只改工资不扩大资料权限；同时验证保存重开、普通员工不读取工资及公开响应无工资。截图为 `/tmp/punkrecord-ui/employee-salary-*.png`，独立 `l0_token` 不得用于真实业务环境。
+12. 奖励预览使用 `BROWSER_REWARD_FIXTURE=1` 启动全新本机临时服务，再执行 `node scripts/test-reward-preview-ui.cjs`。使用本机前端地址，在1440/390px核对L0试算、普通员工隐藏、计划调整、旧金额409后重新确认、单次入账、工资缺失及驳回。截图为 `/tmp/punkrecord-ui/reward-*.png`；后端对应 `tests/test_beli_workflow.py`。
+13. 任务弹窗防误关使用全新本机临时服务，执行 `node scripts/test-task-editor-ui.cjs`。覆盖待办、工作台、项目详情、开发进度四个入口以及桌面、矮窗口、手机三种视口；断言边距、滚动、误点后草稿保留、取消/关闭和实际创建。截图为 `/tmp/punkrecord-ui/task-editor-*.png`。
 
 ## 每次更新的交付记录
 
@@ -72,9 +78,10 @@ PUNKRECORD_MYSQL_TESTS=1 /opt/miniconda3/envs/punkrecord/bin/python -m pytest -q
 - 在停写窗口取得一致性SQL备份和历史记录摘要，再迁移；核对Alembic版本、期初余额、策略实际启用日及无追溯奖励/考勤，不能用测试数据写生产验证。
 - 2.1.1对应 `RELEASE-04`：迁移 `20261117_0001` 前后余额、工资、假期、流水、考勤和策略摘要不变；旧有效会议仅在已有考勤日期冻结名单，未结算日期不补快照；重启后台后再次核对无意外冲正。
 - 2.1.2对应 `RELEASE-05`：核对Caddy实际路由、8086停用和单实例；停写备份后 `20261124_0001` 仅新增名单表和启用日。确认次日启用、迁移不回填，观察至少一个后台周期并对比存量考勤、贝利流水与余额。
+- 2.1.3对应 `RELEASE-06`：沿用 `20261124_0001`、不跑迁移。备份后核对生产补丁和历史数据摘要；验证47个 MCP 工具、只读贝利预览权限、旧哈希资源兼容和桌面/手机入口。会议写入及模型调用仅在隔离环境测试。
 - PM2启动后先等待health就绪再验公网，不把重启窗口502当业务结论，也不忽略持续502；遇错先查启动日志。只操作本项目进程，不全局升级PM2或重启其他服务。
 - 验证公网12项认证只读接口、匿名401、MCP初始化及完整工具清单，校验新资源哈希和MIME；真实浏览器覆盖1440/390px登录和受保护深链接，截图只保留不含业务资料的登录页。
 - 使用现有Agent Token进行MCP实调时，仅选只读工具并注明last-used审计更新；无可用Token时不创建生产测试Token，明确“业务工具未实调”。JWT认证读取不得被描述为已测试真实密码登录。
 - 迁移通过不代表完成MySQL竞争测试；无隔离建库权限时仍记录跳过。外部ASR/LLM质量、真实存储写入及新余额/订单写入不能因只读冒烟通过而宣称已验证。
 
-*最后更新：2026-11-17*
+*最后更新：2026-12-08*

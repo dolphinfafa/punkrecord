@@ -23,6 +23,14 @@
 .beli-page th, .beli-page td { padding: 12px; border-bottom: 1px solid #e4e9e5; vertical-align: top; max-width: 340px; overflow-wrap: anywhere; }
 .beli-page td { min-width: 90px; }
 .beli-negative, .beli-error { color: #a53a35; }
+.beli-reward-amount { display: grid; gap: 4px; }
+.beli-reward-amount strong { color: #226744; font-variant-numeric: tabular-nums; }
+.beli-reward-amount small { color: #627268; font-size: 12px; }
+.beli-reward-title { overflow-wrap: anywhere; }
+.beli-reward-preview { display: grid; gap: 8px; padding: 12px 0; min-height: 82px; border-block: 1px solid #dce3dd; font-size: 13px; color: #55655c; }
+.beli-reward-preview strong { color: #226744; font-size: 22px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.beli-reward-preview strong small { font-size: 13px; font-weight: 400; }
+.beli-reward-preview-error { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: #a53a35; overflow-wrap: anywhere; }
 .beli-error, .beli-message { padding: 12px; margin-bottom: 14px; background: #fdf0ef; border-radius: 5px; overflow-wrap: anywhere; }
 .beli-message { background: #edf7ee; color: #24653c; }
 .beli-empty { padding: 36px 0; text-align: center; color: #78827b; }

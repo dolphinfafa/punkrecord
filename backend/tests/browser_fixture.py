@@ -34,6 +34,7 @@ temporary = tempfile.TemporaryDirectory(prefix="punkrecord-browser-")
 engine = create_engine(f"sqlite:///{temporary.name}/fixture.sqlite", connect_args={"check_same_thread": False, "timeout": 30}, hide_parameters=True)
 SQLModel.metadata.create_all(engine)
 attendance_fixture = os.environ.get("BROWSER_ATTENDANCE_FIXTURE") == "1"
+reward_fixture = os.environ.get("BROWSER_REWARD_FIXTURE") == "1"
 if attendance_fixture:
     import httpx
 
@@ -113,6 +114,19 @@ with Session(engine) as session:
     fixtures = {"project_id":str(p.id), "employee_id":str(employee.id),
         "l0_token":create_access_token({"sub":str(l0.id)}),
         "boss_token":create_access_token({"sub":str(boss.id)}), "employee_token":create_access_token({"sub":str(employee.id)})}
+    if reward_fixture:
+        unpaid = User(display_name="测试未录工资员工", username="fixture_no_salary", manager_user_id=boss.id,
+                      profile_completed=True, must_change_password=False)
+        session.add(unpaid); session.flush()
+        fixtures["reward_tasks"] = {}
+        for title, assignee in [("桌面奖励预览任务", employee), ("手机奖励预览任务", employee), ("工资缺失预览任务", unpaid)]:
+            task = TodoItem(our_entity_id=entity.id, assignee_user_id=assignee.id, creator_user_id=boss.id,
+                title=title, source_type="custom", source_id=str(uuid4()), action_type="do", status=TodoStatus.DONE,
+                due_at=datetime(2026, 10, 20, 18), submitted_at=datetime(2026, 10, 21, 12),
+                done_at=datetime(2026, 10, 21, 13), estimated_hours=Decimal("2"), priority="p2")
+            session.add(task); session.flush(); queue_reward(session, task)
+            fixtures["reward_tasks"][title] = str(task.id)
+        session.commit()
     if attendance_fixture:
         silent = User(display_name="测试未发言员工", username="fixture_silent", manager_user_id=boss.id,
                       created_at=datetime(2020, 1, 1))

@@ -4,6 +4,7 @@ import { ArrowLeft, BarChart3, ChevronDown, ChevronRight, Loader2, Pencil, Plus,
 import projectApi from '@/api/project';
 import { todoApi } from '@/api/todo';
 import { useAuth } from '@/contexts/AuthContext';
+import '@/components/todo/TodoModal.css';
 import './DevelopmentProgressPage.css';
 
 const STATUS_ORDER = ['open', 'in_progress', 'pending_review', 'done', 'blocked', 'dismissed'];
@@ -735,11 +736,11 @@ export default function DevelopmentProgressPage() {
             )}
 
             {taskModalOpen && (
-                <div className="modal-overlay" onClick={closeTaskModal}>
-                    <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+                <div className="modal-overlay task-editor-overlay" onClick={e => e.stopPropagation()}>
+                    <div className="modal-content" role="dialog" aria-modal="true" aria-label={taskModalMode === 'create' ? '新建任务' : '编辑任务'}>
                         <div className="modal-header">
                             <h2>{taskModalMode === 'create' ? '新建任务' : '编辑任务'}</h2>
-                            <button className="modal-close-btn" onClick={closeTaskModal}><X size={18} /></button>
+                            <button type="button" className="modal-close-btn" aria-label="关闭" onClick={closeTaskModal} disabled={taskModalSubmitting}><X size={18} /></button>
                         </div>
                         <div className="modal-body">
                             <div className="form-group">

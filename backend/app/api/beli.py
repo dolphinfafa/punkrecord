@@ -1,5 +1,5 @@
 """Employee Beli accounts, independent task review and redemption."""
-from datetime import date
+from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Optional
@@ -23,7 +23,7 @@ from app.models.beli import (BeliLedger, TaskReward, WorkdayOverride, MorningAtt
                             BeliProduct, BeliOrder)
 from app.services.beli import (LEAVE_FIELDS, require_l0, account_for, post_entry, change_leave,
     approve_reward, reconcile_attendance, order_action, create_order, money, lock_todo, reward_for,
-    validate_plan, apply_attendance_charge, lock_attendance_policy)
+    validate_plan, apply_attendance_charge, lock_attendance_policy, calculate_reward)
 
 router = APIRouter(prefix="/beli", tags=["Beli"])
 
@@ -43,17 +43,26 @@ def check_employee(session, user_id, viewer):
     return user
 
 
-def safe_reward(reward, session):
+def safe_reward(reward, session, *, include_estimate=False):
     todo = session.get(TodoItem, reward.todo_id)
     user = session.get(User, reward.user_id)
     # Never serialize the internal snapshot: it contains compensation data.
-    return {"id": reward.id, "todo_id": reward.todo_id, "user_id": reward.user_id,
+    result = {"id": reward.id, "todo_id": reward.todo_id, "user_id": reward.user_id,
             "user_name": user.display_name if user else "", "title": todo.title if todo else "任务已删除",
             "status": reward.status, "amount": reward.amount, "comment": reward.comment,
             "reviewed_at": reward.reviewed_at, "priority": todo.priority if todo else None,
             "estimated_hours": todo.estimated_hours if todo else None,
             "due_at": todo.due_at if todo else None,
             "submitted_at": todo.submitted_at if todo else None}
+    if include_estimate and reward.status in ("pending", "rejected"):
+        employee = session.get(User, todo.assignee_user_id) if todo else None
+        result.update(estimated_amount=None, preview_error=None)
+        try:
+            amount, _, _ = calculate_reward(todo, reward, employee, {})
+            result["estimated_amount"] = str(amount)
+        except ValidationException as exc:
+            result["preview_error"] = exc.message
+    return result
 
 
 @router.get("/accounts")
@@ -122,27 +131,44 @@ def rewards(status: Optional[str] = None, page: int = Query(1, ge=1), paginated:
         query = query.join(TodoItem, TodoItem.id == TaskReward.todo_id).where(
             TodoItem.status == TodoStatus.DONE, TodoItem.estimated_hours > 0)
     data = page_data(session, query.order_by(TaskReward.updated_at.desc(), TaskReward.id), page,
-                     lambda row: safe_reward(row, session))
+                     lambda row: safe_reward(row, session, include_estimate=user.manager_user_id is None))
     return success_response(data if paginated else data["items"])
 
 
-class RewardReview(BaseModel):
-    action: Literal["approve", "reject"]
+class RewardPlan(BaseModel):
     estimated_hours: Optional[Decimal] = Field(default=None, gt=0, max_digits=10, decimal_places=2)
     due_at: Optional[date] = None
     priority: Optional[Literal["p0", "p1", "p2", "p3"]] = None
+
+    def plan_changes(self):
+        changes = self.model_dump(include={"estimated_hours", "due_at", "priority"}, exclude_none=True)
+        if self.due_at:
+            changes["due_at"] = datetime.combine(self.due_at, time(18))
+        return changes
+
+
+class RewardReview(RewardPlan):
+    action: Literal["approve", "reject"]
     comment: str = Field(default="", max_length=1000)
+    expected_amount: Optional[Decimal] = Field(default=None, ge=0, max_digits=16, decimal_places=2)
+
+
+@router.post("/rewards/{todo_id}/preview")
+def preview_reward(todo_id: UUID, data: RewardPlan, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_l0(user)
+    todo = session.get(TodoItem, todo_id)
+    reward = session.exec(select(TaskReward).where(TaskReward.todo_id == todo_id)).first()
+    employee = session.get(User, todo.assignee_user_id) if todo else None
+    amount, _, _ = calculate_reward(todo, reward, employee, data.plan_changes())
+    return success_response({"estimated_amount": str(amount)})
 
 
 @router.post("/rewards/{todo_id}/review")
 def review(todo_id: UUID, data: RewardReview, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     require_l0(user)
     if data.action == "approve":
-        from datetime import datetime, time
-        changes = data.model_dump(exclude_none=True, exclude={"action", "comment"})
-        if data.due_at:
-            changes["due_at"] = datetime.combine(data.due_at, time(18))
-        reward = approve_reward(session, todo_id, user, changes, data.comment)
+        reward = approve_reward(session, todo_id, user, data.plan_changes(), data.comment,
+                                expected_amount=data.expected_amount)
     else:
         todo = lock_todo(session, todo_id)
         if not todo or todo.status != TodoStatus.DONE:

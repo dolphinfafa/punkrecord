@@ -460,6 +460,10 @@
     border: 1px solid #dbe3ef;
 }
 
+.dev-progress-page .task-editor-overlay > .modal-content {
+    max-width: 680px;
+}
+
 .dev-progress-page .modal-header {
     display: flex;
     justify-content: space-between;
@@ -509,6 +513,10 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+}
+
+@media (max-width: 600px) {
+    .dev-progress-page .task-editor-overlay .form-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 .dev-progress-page .modal-footer {

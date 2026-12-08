@@ -9,16 +9,25 @@ Each tool forwards that token to the local REST API in-process, so permissions,
 notifications and all business rules stay identical to the web app — zero logic
 duplication.
 """
-import logging
 import base64
-from typing import Optional
+import binascii
+from datetime import date
+import json
+import logging
+from pathlib import PurePath
+from typing import Annotated, Optional
 from urllib.parse import unquote
+from uuid import UUID
 
 import httpx
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import Field
 
 from app.core.config import settings
+from app.models.meeting import MeetingType
+from app.schemas.meeting import MeetingMetadataUpdate, SummarizeRequest
+from app.schemas.text import NonBlankText
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +77,7 @@ async def _call(
     params: Optional[dict] = None,
     json: Optional[dict] = None,
     files: Optional[dict] = None,
+    data: Optional[dict] = None,
 ):
     """Forward the call to the local REST API with the caller's token."""
     token = _extract_token(ctx)
@@ -75,8 +85,11 @@ async def _call(
     headers = {"Authorization": f"Bearer {token}"}
 
     async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.request(method, url, params=params, json=json, files=files, headers=headers)
+        resp = await client.request(method, url, params=params, json=json, files=files, data=data, headers=headers)
+    return _rest_payload(resp)
 
+
+def _rest_payload(resp: httpx.Response):
     try:
         body = resp.json()
     except Exception:
@@ -766,6 +779,147 @@ async def delete_contract_attachment(ctx: Context, contract_id: str, attachment_
 
 
 @mcp.tool()
+async def create_meeting(
+    ctx: Context,
+    title: Annotated[NonBlankText, Field(max_length=255)],
+    meeting_type: MeetingType = MeetingType.OTHER,
+    meeting_date: Optional[date] = None,
+) -> dict:
+    """创建会议记录并返回会议 ID（需 meeting.write 权限）。
+
+    传入 title、meeting_type（morning/weekly/project/review/brainstorm/other，默认 other）和可选的
+    meeting_date（YYYY-MM-DD）。创建后用返回的 id 调用 upload_meeting_audio 或 upload_meeting_transcript。
+    """
+    form = {"title": title, "meeting_type": meeting_type.value}
+    if meeting_date is not None:
+        form["meeting_date"] = meeting_date.isoformat()
+    return await _call(ctx, "POST", "/meeting/records", data=form)
+
+
+@mcp.tool()
+async def update_meeting(
+    ctx: Context,
+    meeting_id: UUID,
+    title: Optional[NonBlankText] = None,
+    meeting_type: Optional[MeetingType] = None,
+    meeting_date: Optional[date] = None,
+) -> dict:
+    """修改会议标题、类型或日期（需 meeting.write 权限）。
+
+    只修改传入的字段，不改文稿或考勤。已归档会议不可修改；已有纪要或旧考勤快照时不可更改日期或类型。
+    """
+    body = MeetingMetadataUpdate(title=title, meeting_type=meeting_type, meeting_date=meeting_date)
+    return await _call(ctx, "PATCH", f"/meeting/records/{meeting_id}",
+                       json=body.model_dump(mode="json", exclude_none=True))
+
+
+_AUDIO_UPLOAD_TYPES = {
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".mp4": "audio/mp4",
+    ".aac": "audio/aac", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac",
+    ".wma": "audio/x-ms-wma", ".amr": "audio/amr", ".webm": "audio/webm",
+}
+
+
+def _inline_meeting_file(content_base64: str, max_mib: int) -> bytes:
+    max_bytes = max_mib * 1024 * 1024
+    too_large = f"文件超过 MCP 内联上传上限 {max_mib} MiB，请通过 multipart 接口直接上传。"
+    if len(content_base64) > ((max_bytes + 2) // 3) * 4:
+        raise RuntimeError(too_large)
+    try:
+        content = base64.b64decode(content_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise RuntimeError("content_base64 不是有效的 Base64 文件内容。") from exc
+    if not content:
+        raise RuntimeError("文件内容不能为空。")
+    if len(content) > max_bytes:
+        raise RuntimeError(too_large)
+    return content
+
+
+@mcp.tool()
+async def upload_meeting_audio(
+    ctx: Context,
+    meeting_id: UUID,
+    file_name: Optional[str] = None,
+    content_base64: Optional[str] = None,
+) -> dict:
+    """上传会议录音并启动转写（需 meeting.write 权限）。
+
+    小文件传 file_name 和原文件的 content_base64（上限 10 MiB，不支持文件路径或远程 URL）。
+    较大文件仅传 meeting_id 获取直传地址；客户端使用同一 Agent Token，以 multipart/form-data 的 file 字段 POST。
+    上传后可用 get_meeting 查询，状态为 transcribed 后再生成纪要；failed 可检查原因或调用 retranscribe_meeting。
+    """
+    path = f"/meeting/records/{meeting_id}/upload-audio"
+    if file_name is None and content_base64 is None:
+        _extract_token(ctx)
+        return {"upload_url": _absolute_api_url(ctx, path), "upload_path": f"/api/v1{path}",
+                "method": "POST", "field": "file", "requires_auth": True}
+    if not file_name or content_base64 is None or any(ch in file_name for ch in '/\\\r\n\0'):
+        raise RuntimeError("请同时提供文件名（不含路径）及 content_base64。")
+    content_type = _AUDIO_UPLOAD_TYPES.get(PurePath(file_name).suffix.lower())
+    if not content_type:
+        raise RuntimeError("不支持该录音格式，请上传 MP3、WAV、M4A 或其他常见音频格式。")
+    content = _inline_meeting_file(content_base64, 10)
+    return await _call(ctx, "POST", path, files={"file": (file_name, content, content_type)})
+
+
+@mcp.tool()
+async def generate_meeting_summary(
+    ctx: Context,
+    meeting_id: UUID,
+    prompt: Optional[str] = None,
+    previous_meeting_id: Optional[UUID] = None,
+    attendance_roster_version: Annotated[Optional[int], Field(ge=1)] = None,
+) -> dict:
+    """生成并保存会议纪要，返回完整文本（需 meeting.write 权限）。
+
+    等转写完成或文稿导入后调用；没有转写时可用 prompt 提供完整会议记录。previous_meeting_id 可引用上次纪要。
+    如为启用考勤的早会，必须先由人员确认并保存当日名单，再明确提供 attendance_roster_version；
+    成功生成可能触发当日贝利结算。请勿根据录音或文稿自动猜测考勤。若请求超时，先用 get_meeting 核对是否已保存。
+    """
+    body = SummarizeRequest(prompt=prompt, previous_meeting_id=previous_meeting_id,
+                            attendance_roster_version=attendance_roster_version, require_confirmed_attendance=True)
+    root = settings.INTERNAL_API_BASE_URL.rstrip("/")
+    token = _extract_token(ctx)
+    url = f"{root}/meeting/records/{meeting_id}/summarize"
+    parts = []
+    saved_status = None
+    done = False
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(150.0, connect=10.0)) as client:
+            async with client.stream("POST", url, json=body.model_dump(mode="json", exclude_none=True),
+                                     headers={"Authorization": f"Bearer {token}", "Accept": "text/event-stream"}) as response:
+                if response.status_code >= 400:
+                    await response.aread()
+                    _rest_payload(response)
+                if response.headers.get("content-type", "").split(";", 1)[0] != "text/event-stream":
+                    raise RuntimeError("会议纪要接口未返回有效的事件流。")
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        done = True
+                        break
+                    event = json.loads(payload)
+                    if not isinstance(event, dict):
+                        raise RuntimeError("会议纪要接口未返回有效的事件。")
+                    if event.get("error"):
+                        raise RuntimeError(str(event["error"]))
+                    if isinstance(event.get("text"), str):
+                        parts.append(event["text"])
+                    if event.get("saved") is True:
+                        saved_status = event.get("status")
+    except (httpx.HTTPError, json.JSONDecodeError) as exc:
+        raise RuntimeError("会议纪要请求中断，请先查询会议详情确认是否保存。") from exc
+
+    summary = "".join(parts)
+    if not done or not saved_status or not summary.strip():
+        raise RuntimeError("未收到完整的纪要保存确认，请查询会议详情。")
+    return {"id": str(meeting_id), "status": saved_status, "summary": summary}
+
+
+@mcp.tool()
 async def retranscribe_meeting(ctx: Context, meeting_id: str) -> dict:
     """重新转写已有音频的会议（需 meeting.write 权限）。
 
@@ -780,23 +934,18 @@ async def upload_meeting_transcript(
     meeting_id: str,
     file_name: str,
     content_base64: str,
-    content_type: str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    content_type: Optional[str] = None,
 ) -> dict:
-    """上传已识别会议文稿（Word .docx 或 PDF），替换会议转写分段（需 meeting.write 权限）。"""
+    """上传已识别会议文稿（Word .docx 或 PDF，上限 20 MiB），替换会议转写分段（需 meeting.write 权限）。"""
     if not file_name:
         raise RuntimeError("file_name 不能为空。")
-    try:
-        file_bytes = base64.b64decode(content_base64, validate=True)
-    except Exception as exc:
-        raise RuntimeError("content_base64 不是有效的 Base64 文件内容。") from exc
-    if not file_bytes:
-        raise RuntimeError("文稿内容不能为空。")
+    file_bytes = _inline_meeting_file(content_base64, 20)
 
     return await _call(
         ctx,
         "POST",
         f"/meeting/records/{meeting_id}/upload-transcript",
-        files={"file": (file_name, file_bytes, content_type)},
+        files={"file": (file_name, file_bytes, content_type or "application/octet-stream")},
     )
 
 

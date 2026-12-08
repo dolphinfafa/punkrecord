@@ -1,5 +1,10 @@
 # 后端架构与 API 接口
 
+## 2.1.3 贝利预览与会议 MCP
+
+- L0可只读试算任务奖励，批准时锁内重算校验最后确认的金额；不会更新历史奖励或暴露工资。现有接口兼容省略 `expected_amount` 的旧客户端。
+- 会议基本信息新增受控 PATCH，MCP 新增4个工具、共47个。纪要生成沿用早会名单确认，收到持久化成功事件之后才向 MCP 返回正文。无数据库迁移。
+
 ## 2.1.2 当日早会考勤
 
 - `GET /meeting/records/{id}/attendance-roster`：需要 `meeting.write`；启用时返回 `day/version/settled_version/people/needs_confirmation`。只列在职应到员工，保存后有人停用时返回 `needs_confirmation:true`，须重新保存；转录命中仅作为 `suggested_present` 提示。未启用返回 `enabled:false`。
@@ -18,7 +23,7 @@
 
 - `_enrich_todo` 统一个人、团队、详情、项目Bug及相关写入响应：仅当顶层 `notes` 为null，且 `link.type=bug` 或标签含bug时，读取字符串类型的 `link.notes` 作为响应备注。不迁移或回写数据库；显式空串优先，非Bug元数据不作备注处理。
 - `PATCH /todo/{id}` 的描述/备注：省略或null保持原值，空串明确清空。前端普通待办与Bug编辑均遵循该契约。
-- MCP工具仍为43个，已有待办/Bug读取复用上述REST响应，无需新增工具。当前配置默认版本为2.1.1，ASR凭证只从环境提供。
+- 当时MCP工具仍为43个，已有待办/Bug读取复用上述REST响应，无需新增工具。ASR凭证只从环境提供。
 
 ## 2026-10-22 阶段备注校验补漏
 
@@ -50,12 +55,16 @@
 | GET | `/accounts`、`/ledger?user_id=&page=` | 员工余额、假期与流水 |
 | POST | `/accounts/{user_id}/adjust` | L0手动调整，传入金额/天数、原因和UUID请求键 |
 | GET / POST | `/rewards`、`/rewards/{todo_id}/review` | 独立奖励列表和L0审核；支持改工时、日期、重要级 |
+| POST | `/rewards/{todo_id}/preview` | L0只读试算；可选传入 `estimated_hours`、`due_at`（日期）、`priority`，返回 `data.estimated_amount`（两位小数字符串） |
 | GET / PUT | `/calendar`、`/calendar/{date}` | 节假日、调休维护 |
 | GET / POST | `/attendance`、`/attendance/{id}/void` | 日考勤与L0扣款作废 |
 | GET / POST / PUT | `/products`、`/products/{id}` | 商品查询、创建、编辑和上下架 |
 | GET / POST | `/products/{id}/image` | 带认证的商品图片查看和上传 |
 | GET / POST | `/orders` | 兑换记录与兑换申请 |
 | POST | `/orders/{id}/action` | 批准、拒绝、取消、发货 |
+
+- 奖励预览：L0列表的 `pending`/`rejected` 项包含 `estimated_amount`、`preview_error`，不能计算时预计金额为 `null`。非L0响应不含两字段，直接请求预览返回403；`amount` 仍为实际金额。预览不写入任务、审核、余额或流水，不返回工资及结算快照。
+- Web批准时提交最后显示的 `expected_amount`。服务端加锁后重算，若金额不同则返回409且不写入，客户端刷新预览等待再次确认。旧客户端可省略该字段；驳回仍使用原规则。
 
 MCP `create_todo`、`create_bug`要求截止日期，预计工时默认 0；`update_todo`允许将工时设置为 0。新增 `search_project_bugs` 返回分页结果及图片URL；新增 `list_leaves_to_review`、`approve_leave`、`reject_leave` 独立请假审批工具。
 
@@ -279,7 +288,7 @@ MCP `create_todo`、`create_bug`要求截止日期，预计工时默认 0；`upd
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
-| POST | `/api/v1/meeting/records` | meeting.write | multipart 创建会议，支持 `title/meeting_type/meeting_date`，`file` 音频与 `transcript_file` 文稿二选一；文稿解析、会议/分段写入和考勤在同一事务提交，失败不残留会议或扣款 |
+| POST | `/api/v1/meeting/records` | meeting.write | 表单创建会议，支持 `title/meeting_type/meeting_date`；multipart 的 `file` 音频与 `transcript_file` 文稿二选一；文稿解析失败不残留会议或分段，创建不触发考勤 |
 | GET | `/api/v1/meeting/employees` | meeting.write | 在职员工最小目录，仅返回 `id/display_name/username`，不要求 iam.read，不返回工资等隐私 |
 | GET | `/api/v1/meeting/transcript-template` | meeting.write | 下载动态生成的 DOCX 文稿模板 |
 | POST | `/api/v1/meeting/records/{id}/upload-audio` | meeting.write | 为无音频会议上传音频并触发 ASR；音频会统一归一化为 16k 单声道 mp3。大文件/长音频按大小或 45 分钟时长切片，切片间保留 12 秒重叠并在合并转录段时去重，避免边界漏字与时间轴错位 |
@@ -288,12 +297,13 @@ MCP `create_todo`、`create_bug`要求截止日期，预计工时默认 0；`upd
 | PATCH | `/api/v1/meeting/records/{id}/attendees` | meeting.write | 更新参会人员列表（兼容旧客户端；Web 前端 v2.0.7 起不再手动编辑参会人员，改由转写分段实际使用的说话人自动同步） |
 | GET | `/api/v1/meeting/records` | meeting.read | 会议列表（支持 `search` 参数搜索标题和参会人） |
 | GET | `/api/v1/meeting/records/{id}` | meeting.read | 会议详情 |
+| PATCH | `/api/v1/meeting/records/{id}` | meeting.write | 只更新传入的标题、类型、ISO日期；已归档会议不可修改，已有纪要或旧考勤快照时不移动日期/类型。不会触发考勤 |
 | DELETE | `/api/v1/meeting/records/{id}` | meeting.write | 删除会议；先数据库批量删除转写分段并 flush，再删除会议主记录，避免 MySQL 外键顺序导致 500 |
 | GET | `/api/v1/meeting/records/{id}/status` | meeting.read | 轮询 ASR 状态 |
 | GET | `/api/v1/meeting/records/{id}/transcript` | meeting.read | 获取转写分段 |
 | PATCH | `/api/v1/meeting/records/{id}/transcript` | meeting.write | 批量更新分段文本和说话人。默认兼容旧模式（仅更新已有分段）；传 `replace=true` 时按提交的完整 `segments` 列表整体替换，支持新增分段、插入行、删除行和重排 `segment_index`，保存后返回最新分段列表和会议详情，并自动同步参会人员 |
 | PUT | `/api/v1/meeting/records/{id}/speakers` | meeting.write | 更新 `speaker_mapping`，可选 `speaker_user_mapping: {speaker_id: UUID或null}`；ID绑定员工、null明确外部人员。旧客户端省略时保留未改名绑定。按实际使用的分段同步参会人员及幂等考勤；替换文稿清理旧绑定，ASR成功时同时清理旧姓名和身份映射 |
-| POST | `/api/v1/meeting/records/{id}/summarize` | meeting.write | AI 生成纪要（SSE，JSON body 支持 `prompt`/`previous_meeting_id`，无转录时可用自定义提示词作为会议内容生成纪要）。请求会把会议标题、会议日期、参会人员和转写文稿一并放入 LLM 上下文；**仅当 LLM 实际产出内容才落库并置 SUMMARIZED；为空/失败时不改状态、不存空总结，SSE 返回 error**（避免"已总结但空"） |
+| POST | `/api/v1/meeting/records/{id}/summarize` | meeting.write | SSE 生成纪要；支持 `prompt`/`previous_meeting_id`/`attendance_roster_version`。转写进行中返回409；仅完整非空内容成功保存后发送 `{"saved":true,"status":"summarized"}` 再发送 `[DONE]`，失败发送 `error`；现有 Web 仍读取 `text` 增量。MCP 传 `require_confirmed_attendance:true` 以禁止旧式推断考勤 |
 | POST | `/api/v1/meeting/records/{id}/archive` | meeting.write | 归档到企业大脑 |
 | GET | `/api/v1/meeting/records/{id}/audio` | meeting.read | 下载/播放音频 |
 
@@ -361,17 +371,27 @@ MCP `create_todo`、`create_bug`要求截止日期，预计工时默认 0；`upd
 - **认证**：客户端发 `Authorization: Bearer pat_xxx`（复用 Agent Token）。工具从请求头取 token，用 `httpx` 携带该 token **转发本机 REST**（`settings.INTERNAL_API_BASE_URL`）——零逻辑重复，权限/通知/项目联动与页面一致。
 - **依赖**：需 Python **3.10+**（生产原为 3.9，需升级）。`requirements.txt` 已 pin 协调集（fastapi 0.135.1 / starlette 0.52.1 / pydantic 2.12.5 / mcp 1.27.2）。
 - **配置**：`INTERNAL_API_BASE_URL`（dev 15085 / prod 9086）、`MCP_PUBLIC_URL`（展示用）。
-- **工具（43）**：读 `get_me`/`list_my_todos`/`get_todo`/`list_todo_images`/`get_todo_image`/`get_bug_image`/`list_my_leaves`/`list_projects`/`get_project`/`list_project_todos`/`search_project_bugs`/`list_contracts`/`get_contract`/`list_contract_attachments`/`list_counterparties`/`list_transactions`/`list_accounts`/`search_kb`/`list_meetings`/`get_meeting`/`get_meeting_transcript`；写 `create_todo`/`update_todo`/`create_bug`（打 tags=bug+link.type=bug，进项目任务与 Bug 管理）/`upload_contract_attachment`/`delete_contract_attachment`/`retranscribe_meeting`/`upload_meeting_transcript`/`create_transactions`/`void_transaction`/`unvoid_transaction`/`delete_voided_transaction`/`start_todo`/`submit_todo`/`block_todo`/`dismiss_todo`/`create_leave`；审核 `list_tasks_to_review`/`approve_todo`/`reject_todo`/`list_leaves_to_review`/`approve_leave`/`reject_leave`。
+- **工具（47）**：读 `get_me`/`list_my_todos`/`get_todo`/`list_todo_images`/`get_todo_image`/`get_bug_image`/`list_my_leaves`/`list_projects`/`get_project`/`list_project_todos`/`search_project_bugs`/`list_contracts`/`get_contract`/`list_contract_attachments`/`list_counterparties`/`list_transactions`/`list_accounts`/`search_kb`/`list_meetings`/`get_meeting`/`get_meeting_transcript`；写 `create_todo`/`update_todo`/`create_bug`（打 tags=bug+link.type=bug，进项目任务与 Bug 管理）/`upload_contract_attachment`/`delete_contract_attachment`/`create_meeting`/`update_meeting`/`upload_meeting_audio`/`generate_meeting_summary`/`retranscribe_meeting`/`upload_meeting_transcript`/`create_transactions`/`void_transaction`/`unvoid_transaction`/`delete_voided_transaction`/`start_todo`/`submit_todo`/`block_todo`/`dismiss_todo`/`create_leave`；审核 `list_tasks_to_review`/`approve_todo`/`reject_todo`/`list_leaves_to_review`/`approve_leave`/`reject_leave`。
 - **财务写入（v2.0.2 增补，2026-06-24）**：`list_accounts`（转发 `GET /finance/accounts`，取 `account_id`）+ `create_transactions(transactions: list[dict])` **批量写入交易明细**（逐条转发 `POST /finance/transactions`，字段白名单 `_TXN_ALLOWED_FIELDS`，`txn_direction` 按 `txn_type` 兜底推断，单条失败不中断整批，返回 `{total, created, failed, results[{index, success, id|error}]}`）。需 `finance.write` 权限。
 - **财务交易作废工具（v2.0.3，2026-07-01）**：`list_transactions` 支持 `account_id`/`txn_direction`/`status`/日期/分页筛选，`status=voided` 可查看作废交易；`void_transaction`/`unvoid_transaction`/`delete_voided_transaction` 分别转发财务交易作废、恢复和删除已作废交易。写操作需 `finance.write` 权限。
 - **合同附件与会议工具（v2.0.4，2026-07-08）**：新增 `get_contract`/`list_contract_attachments`/`upload_contract_attachment`/`delete_contract_attachment`，附件工具会返回 `view_path`/`download_path`；新增 `get_meeting`/`get_meeting_transcript`/`retranscribe_meeting`，用于查看会议详情、转写分段和触发重新转写。
 - **会议文稿导入工具（v2.0.5，2026-07-13）**：新增 `upload_meeting_transcript`，通过 base64 文件内容代理调用 `/meeting/records/{id}/upload-transcript`，支持 Word `.docx` 与 PDF 文稿替换会议转写分段。工具总数更新为 36。
 - **待办/Bug 图片读取（v2.0.6，2026-07-22）**：`get_todo`、`list_my_todos`、`list_project_todos`、`list_tasks_to_review` 及任务状态变更工具会补全 `link.todo_images` 与 `link.bug_images` 的 `api_download_url`/`download_url`；URL 不暴露 token，下载时需使用同一 `Authorization` 头。新增 `get_todo_image(todo_id, image_id)` 与 `get_bug_image(project_id, attachment_id)`，直接返回 `{file_name, content_type, size, content_base64}`，适合无法额外发 HTTP 下载请求的 MCP 客户端。工具总数更新为 38。
 - **待办编辑（v2.0.9，2026-09-29）**：`update_todo` 转发 `PATCH /todo/{todo_id}`，支持修改标题、描述、备注、优先级、起止时间、负责人、标签及项目关联信息；未传字段保持不变，权限规则与 Web 端一致。当时工具总数为 39。
-- **开发增量（2026-10-16，2026-10-19 核对）**：增加项目 Bug 标题搜索及独立请假待审批、批准、驳回共 4 个工具，当前合计 43 个。任务创建截止日期必填、预计工时默认 0；编辑允许工时归零，贝利资格同步复用 REST 逻辑。此增量未部署生产。
+- **任务增量（2026-10-16，2026-10-19 核对）**：增加项目 Bug 标题搜索及独立请假待审批、批准、驳回共 4 个工具，当时合计 43 个。任务创建截止日期必填、预计工时默认 0；编辑允许工时归零，贝利资格同步复用 REST 逻辑。
+- **会议写入（2.1.3，2026-12-08）**：新增下表 4 个工具，现共 47 个；旧的 `upload_meeting_transcript` 参数兼容，省略 MIME 时从 `.docx`/`.pdf` 扩展名识别，最多 20 MiB。写操作全部复用 `meeting.write`；轮询 `get_meeting` 需要 `meeting.read`。
 - **mcp-info 元端点（v2.0.2 增补，2026-06-24）**：`GET /api/v1/mcp-info` 每个工具新增 **`doc`** 字段（完整 docstring），供前端工具详情页 `/mcp/tools/:name` 渲染；`description` 仍为首行用于列表。
 - **运行环境**：dev 后端使用 conda env `punkrecord`；`dev.sh` 已指向 `/opt/miniconda3/envs/punkrecord/bin/python`，避免误用旧 `punk` 环境。
 
+| 会议 MCP 工具 | 参数及结果 |
+|---|---|
+| `create_meeting` | `title`，可选 `meeting_type`（默认 `other`）、`meeting_date`（`YYYY-MM-DD`，默认当天），返回记录 `id` |
+| `update_meeting` | `meeting_id` 加至少一个 `title/meeting_type/meeting_date`；未传字段不变 |
+| `upload_meeting_audio` | `meeting_id/file_name/content_base64`，内联上限 10 MiB，返回 `transcribing`；只传 `meeting_id` 则返回 `upload_url`、`upload_path`、`method` 和 `field`，由客户端携带同一实例的 Agent Token 将文件作为 multipart 的 `file` 字段直接 `POST`。不接收远程文件 URL 或服务端路径；大型文件仍受部署代理上传限制 |
+| `generate_meeting_summary` | `meeting_id`，可选 `prompt/previous_meeting_id/attendance_roster_version`；流完成并收到保存确认才返回 `{id,status,summary}`。调用超时先查 `get_meeting`，不要盲目重复生成 |
+
+录音上传后用 `get_meeting` 查询，等 `transcribed`；失败可按需 `retranscribe_meeting`。Word/PDF 使用 `upload_meeting_transcript` 后可直接生成。启用考勤的早会须先在会议详情保存人工确认的名单，明确传入 `GET /meeting/records/{id}/attendance-roster` 返回的当前 `version` 才能生成，成功可能产生贝利扣款；不得自动替用户确认名单。
+
 ---
 
-*最后更新：2026-11-17*
+*最后更新：2026-12-08*

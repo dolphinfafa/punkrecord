@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID, uuid4
 
 from sqlmodel import Session, select
-from app.core.exceptions import ForbiddenException, NotFoundException, ValidationException
+from app.core.exceptions import AtlasException, ForbiddenException, NotFoundException, ValidationException
 from app.models.base import now_cn
 from app.models.iam import User, UserStatus
 from app.models.todo import TodoItem, TodoStatus, LeaveRequest, LeaveStatus
@@ -168,48 +168,74 @@ def protect_reward_plan(session, todo, changes):
         session.add(reward)
 
 
-def approve_reward(session, todo_id, actor, changes, comment=""):
-    require_l0(actor)
-    todo = session.exec(select(TodoItem).where(TodoItem.id == todo_id).with_for_update().execution_options(populate_existing=True)).first()
+def validate_reward_review(todo, reward):
     if not todo or todo.status != TodoStatus.DONE:
         raise ValidationException("任务必须先通过待办验收")
-    reward = reward_for(session, todo)
     if not reward:
         raise ValidationException("该任务不在本次奖励范围")
-    if reward.status == "approved":
-        return reward
     if reward.status not in ("pending", "rejected"):
         raise ValidationException("奖励当前不可审核")
+    # Edits to the review form must not restore an ineligible task.
     validate_plan(todo, for_reward=True)
-    user = lock_user(session, todo.assignee_user_id)
+
+
+def calculate_reward(todo, reward, user, changes):
+    """Compute the proposed award and its internal snapshot without modifying ORM rows."""
+    validate_reward_review(todo, reward)
+    if not user:
+        raise ValidationException("任务员工不存在")
     if not user.manager_user_id:
         raise ValidationException("仅非 L0 员工参与任务贝利奖励")
     if user.basic_salary is None or user.basic_salary <= 0:
         raise ValidationException("请先由管理员补录员工基本工资")
     before = {"due_at": todo.due_at.isoformat() if todo.due_at else None,
               "estimated_hours": str(todo.estimated_hours), "priority": str(todo.priority)}
-    for key in ("due_at", "estimated_hours", "priority"):
-        if key in changes:
-            setattr(todo, key, changes[key])
-    validate_plan(todo, for_reward=True)
+    plan = {key: changes.get(key, getattr(todo, key)) for key in ("due_at", "estimated_hours", "priority")}
+    if not plan["due_at"]:
+        raise ValidationException("请先补齐截止日期")
+    if plan["estimated_hours"] is None or plan["estimated_hours"] <= 0:
+        raise ValidationException("预计工时必须大于零才能审核贝利")
     if not todo.submitted_at:
         raise ValidationException("缺少最终提交时间，请重新提交验收")
-    late_days = max(0, (todo.submitted_at.date() - todo.due_at.date()).days)
+    late_days = max(0, (todo.submitted_at.date() - plan["due_at"].date()).days)
     time_factor = [Decimal(x) for x in ("1", ".95", ".9", ".8", ".6", ".5")][min(late_days, 5)]
-    priority_factor = PRIORITIES.get(todo.priority)
+    priority_factor = PRIORITIES.get(plan["priority"])
     if priority_factor is None:
         raise ValidationException("无效重要级")
-    amount = money(user.basic_salary / 1000 * Decimal("2.5") * todo.estimated_hours * priority_factor * time_factor)
+    amount = money(user.basic_salary / 1000 * Decimal("2.5") * plan["estimated_hours"] * priority_factor * time_factor)
+    if amount > Decimal("99999999999999.99"):
+        raise ValidationException("预计奖励超出允许的金额范围")
+    snapshot = {"basic_salary": str(user.basic_salary), "estimated_hours": str(plan["estimated_hours"]),
+                "due_at": plan["due_at"].isoformat(), "priority": str(plan["priority"]),
+                "submitted_at": todo.submitted_at.isoformat(), "late_days": late_days,
+                "priority_factor": str(priority_factor), "time_factor": str(time_factor),
+                "before": before, "title": todo.title}
+    return amount, plan, snapshot
+
+
+def approve_reward(session, todo_id, actor, changes, comment="", *, expected_amount=None):
+    require_l0(actor)
+    todo = lock_todo(session, todo_id)
+    if not todo or todo.status != TodoStatus.DONE:
+        raise ValidationException("任务必须先通过待办验收")
+    reward = reward_for(session, todo)
+    if reward and reward.status == "approved":
+        if expected_amount is not None and expected_amount != reward.amount:
+            raise AtlasException("该奖励已由其他审核人发放，请刷新列表", code=409)
+        return reward
+    validate_reward_review(todo, reward)
+    user = lock_user(session, todo.assignee_user_id)
+    amount, plan, snapshot = calculate_reward(todo, reward, user, changes)
+    if expected_amount is not None and expected_amount != amount:
+        raise AtlasException("预计奖励已变化，请核对最新金额后重新确认", code=409)
+    for key, value in plan.items():
+        setattr(todo, key, value)
     reward.amount = amount
     reward.status = "approved"
     reward.reviewer_id = actor.id
     reward.reviewed_at = now_cn()
     reward.comment = comment
-    reward.snapshot = {"basic_salary": str(user.basic_salary), "estimated_hours": str(todo.estimated_hours),
-                       "due_at": todo.due_at.isoformat(), "priority": str(todo.priority),
-                       "submitted_at": todo.submitted_at.isoformat(), "late_days": late_days,
-                       "priority_factor": str(priority_factor), "time_factor": str(time_factor),
-                       "before": before, "title": todo.title}
+    reward.snapshot = snapshot
     reward.user_id = todo.assignee_user_id
     todo.updated_at = now_cn()
     session.add_all([todo, reward])

@@ -4,7 +4,10 @@ Meeting record schemas
 from datetime import date, datetime
 from typing import Optional, List, Dict, Literal
 from uuid import UUID
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.meeting import MeetingType
+from app.schemas.text import NonBlankText
 
 
 class MeetingCreateResponse(BaseModel):
@@ -89,10 +92,19 @@ class MeetingStatusResponse(BaseModel):
     asr_task_id: Optional[str] = None
 
 
+class MeetingMetadataUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Optional[NonBlankText] = Field(default=None, max_length=255)
+    meeting_type: Optional[MeetingType] = None
+    meeting_date: Optional[date] = None
+
+
 class SummarizeRequest(BaseModel):
     prompt: Optional[str] = None
     previous_meeting_id: Optional[UUID] = None
     attendance_roster_version: Optional[int] = Field(default=None, ge=1)
+    require_confirmed_attendance: bool = False
 
 
 class AttendanceRosterEntry(BaseModel):

@@ -66,13 +66,110 @@ def task(db, **overrides):
 @pytest.mark.parametrize("priority,factor", [("p0", "1.2"), ("p1", "1"), ("p2", "1"), ("p3", ".8")])
 @pytest.mark.parametrize("days,factor_time", [(0, "1"), (1, ".95"), (2, ".9"), (3, ".8"), (4, ".6"), (5, ".5"), (8, ".5")])
 def test_reward_formula_boundaries(db, priority, factor, days, factor_time):
-    session, boss, employee, *_ = db
+    session, boss, employee, _, _, _, client = db
     todo = task(db, priority=priority, submitted_at=datetime(2026, 10, 5, 17) + timedelta(days=days))
+    expected = (Decimal(30) * 8 * Decimal(factor) * Decimal(factor_time)).quantize(Decimal(".01"))
+    preview = client.post(f"/api/v1/beli/rewards/{todo.id}/preview", json={})
+    assert preview.status_code == 200 and Decimal(preview.json()["data"]["estimated_amount"]) == expected
+    assert not session.exec(select(BeliLedger)).all()
     reward = approve_reward(session, todo.id, boss, {})
     session.commit()
-    expected = (Decimal(30) * 8 * Decimal(factor) * Decimal(factor_time)).quantize(Decimal(".01"))
     assert reward.amount == expected
     assert account_for(session, employee.id)[1].balance == 2000 + expected
+
+
+def test_reward_preview_is_read_only_and_l0_only(db):
+    session, boss, employee, _, _, actor, client = db
+    todo = task(db)
+    reward = session.exec(select(TaskReward)).one()
+    before = todo.model_dump(), reward.model_dump(), employee.model_dump()
+    path = f"/api/v1/beli/rewards/{todo.id}"
+    for params in ({}, {"paginated": True}):
+        data = client.get("/api/v1/beli/rewards", params=params).json()["data"]
+        row = data["items"][0] if params else data[0]
+        assert row["estimated_amount"] == "240.00" and row["preview_error"] is None
+        assert Decimal(str(row["amount"])) == 0
+        assert not {"basic_salary", "snapshot", "priority_factor", "time_factor"}.intersection(row)
+    plan = {"estimated_hours": "1.25", "due_at": "2026-10-04", "priority": "p0"}
+    for _ in range(2):
+        result = client.post(path + "/preview", json=plan)
+        assert result.status_code == 200
+        assert result.json()["data"] == {"estimated_amount": "42.75"}
+    assert before == (todo.model_dump(), reward.model_dump(), employee.model_dump())
+    assert not session.exec(select(BeliAccount)).all()
+    assert not session.exec(select(BeliLedger)).all()
+    actor[0] = employee
+    row = client.get("/api/v1/beli/rewards").json()["data"][0]
+    assert "estimated_amount" not in row and "preview_error" not in row
+    assert client.post(path + "/preview", json=plan).status_code == 403
+    actor[0] = boss
+    assert client.post(path + "/review", json={
+        "action": "approve", **plan, "expected_amount": "42.75",
+    }).status_code == 200
+    session.refresh(todo); session.refresh(reward)
+    assert reward.amount == Decimal("42.75") and todo.estimated_hours == Decimal("1.25")
+    assert account_for(session, employee.id)[1].balance == Decimal("2042.75")
+    assert "estimated_amount" not in client.get("/api/v1/beli/rewards").json()["data"][0]
+    assert client.post(path + "/preview", json=plan).status_code == 400
+
+
+def test_preview_requires_reconfirmation_after_salary_change(db):
+    session, boss, employee, _, _, _, client = db
+    todo = task(db)
+    path = f"/api/v1/beli/rewards/{todo.id}"
+    plan = {"estimated_hours": "2.50", "due_at": "2026-10-05", "priority": "p0"}
+    assert client.post(path + "/preview", json=plan).json()["data"]["estimated_amount"] == "90.00"
+    employee.basic_salary = Decimal("14000")
+    session.commit()
+    before = todo.model_dump()
+    result = client.post(path + "/review", json={"action": "approve", **plan, "expected_amount": "90.00"})
+    assert result.status_code == 409
+    session.refresh(todo)
+    assert todo.model_dump() == before
+    reward = session.exec(select(TaskReward)).one()
+    assert reward.status == "pending" and not session.exec(select(BeliLedger)).all()
+    assert client.post(path + "/preview", json=plan).json()["data"]["estimated_amount"] == "105.00"
+    for _ in range(2):
+        assert client.post(path + "/review", json={"action": "approve", **plan, "expected_amount": "105.00"}).status_code == 200
+    assert len(session.exec(select(BeliLedger).where(BeliLedger.kind == "task_reward")).all()) == 1
+    assert account_for(session, employee.id)[1].balance == 2105
+
+
+@pytest.mark.parametrize("missing,reason", [("salary", "基本工资"), ("submitted", "提交时间"), ("due", "截止日期")])
+def test_uncalculable_rewards_do_not_report_zero(db, missing, reason):
+    session, _, employee, _, _, _, client = db
+    todo = task(db)
+    if missing == "salary":
+        employee.basic_salary = None
+    elif missing == "submitted":
+        todo.submitted_at = None
+    else:
+        todo.due_at = None
+    session.commit()
+    path = f"/api/v1/beli/rewards/{todo.id}"
+    row = client.get("/api/v1/beli/rewards").json()["data"][0]
+    assert row["estimated_amount"] is None and reason in row["preview_error"]
+    result = client.post(path + "/preview", json={})
+    assert result.status_code == 400 and reason in result.json()["message"]
+    assert client.post(path + "/review", json={"action": "approve", "expected_amount": 0}).status_code == 400
+    # Rejection still follows the original task-plan validation, independently of salary/submission.
+    if missing != "due":
+        assert client.post(path + "/review", json={"action": "reject", "comment": "Need information"}).status_code == 200
+    assert not session.exec(select(BeliLedger)).all()
+
+
+def test_reward_preview_does_not_restore_excluded_rewards(db):
+    session, *_, client = db
+    todo = task(db)
+    reward = session.exec(select(TaskReward)).one()
+    path = f"/api/v1/beli/rewards/{todo.id}"
+    assert client.post(path + "/preview", json={"estimated_hours": 0}).status_code == 422
+    assert client.post(path + "/preview", json={"priority": "p9"}).status_code == 422
+    reward.status = "excluded"
+    session.commit()
+    assert client.post(path + "/preview", json={"estimated_hours": 2}).status_code == 400
+    assert "estimated_amount" not in client.get("/api/v1/beli/rewards").json()["data"][0]
+    assert not session.exec(select(BeliLedger)).all()
 
 
 def test_independent_review_edits_and_idempotency(db):

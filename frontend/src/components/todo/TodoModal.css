@@ -180,9 +180,29 @@
     cursor: not-allowed;
 }
 
-.todo-editor .modal-header { flex-shrink: 0; }
-.todo-editor .modal-body { min-height: 0; }
+.modal-overlay.task-editor-overlay {
+    padding: 32px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.modal-overlay.task-editor-overlay > .modal-content {
+    width: 100%;
+    max-height: min(90vh, 100%);
+    min-width: 0;
+    min-height: 0;
+}
+
+.task-editor-overlay .modal-header,
+.task-editor-overlay > .modal-content > .modal-footer { flex-shrink: 0; }
+.task-editor-overlay .modal-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
 @media (max-width: 600px) {
+    .modal-overlay.task-editor-overlay { padding: 20px; }
     .todo-editor .form-row { grid-template-columns: minmax(0, 1fr); }
     .todo-editor .modal-header, .todo-editor .modal-body { padding: 16px; }
 }

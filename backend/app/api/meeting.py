@@ -31,7 +31,7 @@ from app.models.meeting import MeetingRecord, MeetingTranscriptSegment, MeetingS
 from app.models.kb import KBDocument, KBDocumentStatus
 from app.schemas.meeting import (
     MeetingCreateResponse, MeetingResponse, MeetingListResponse,
-    MeetingStatusResponse, TranscriptSegmentResponse,
+    MeetingStatusResponse, TranscriptSegmentResponse, MeetingMetadataUpdate,
     TranscriptBatchUpdate, SpeakerMappingUpdate, SummarizeRequest, AttendanceRosterUpdate,
 )
 from app.services.asr_service import submit_asr_task
@@ -514,6 +514,7 @@ def _apply_transcript_import(meeting, parsed, session):
     elif not meeting.audio_stored_name:
         meeting.duration_seconds = None
     meeting.summary = None
+    meeting.summary_generation_id = None
     meeting.status = MeetingStatus.TRANSCRIBED
     meeting.updated_at = now_cn()
     session.add(meeting)
@@ -641,11 +642,13 @@ async def upload_audio(
     current_user: User = Depends(require_permission("meeting.write")),
 ):
     """Upload audio to an existing meeting that has no audio yet."""
-    meeting = session.get(MeetingRecord, meeting_id)
+    meeting = _lock_meeting(session, meeting_id)
     if not meeting:
         raise NotFoundException("未找到会议记录")
     if meeting.audio_stored_name:
         raise AtlasException("该会议已有音频文件，无法重复上传")
+    if meeting.status in (MeetingStatus.UPLOADING, MeetingStatus.TRANSCRIBING, MeetingStatus.ARCHIVED):
+        raise AtlasException("处理中或已归档的会议不能上传音频", code=409)
 
     file_data = await file.read()
     if not file_data:
@@ -662,6 +665,7 @@ async def upload_audio(
     meeting.audio_content_type = content_type
     meeting.audio_file_size = len(file_data)
     meeting.status = MeetingStatus.TRANSCRIBING
+    meeting.summary_generation_id = None
     meeting.updated_at = now_cn()
     session.add(meeting)
     session.commit()
@@ -679,7 +683,7 @@ async def retranscribe_audio(
     current_user: User = Depends(require_permission("meeting.write")),
 ):
     """Re-run ASR for a meeting's existing audio."""
-    meeting = session.get(MeetingRecord, meeting_id)
+    meeting = _lock_meeting(session, meeting_id)
     if not meeting:
         raise NotFoundException("未找到会议记录")
     if not meeting.audio_stored_name:
@@ -688,6 +692,7 @@ async def retranscribe_audio(
         raise AtlasException("音频正在处理中，请稍后再试")
 
     meeting.status = MeetingStatus.TRANSCRIBING
+    meeting.summary_generation_id = None
     meeting.updated_at = now_cn()
     session.add(meeting)
     session.commit()
@@ -706,7 +711,7 @@ async def upload_transcript_document(
     current_user: User = Depends(require_permission("meeting.write")),
 ):
     """Upload an already-recognized Word/PDF transcript and import its segments."""
-    meeting = session.get(MeetingRecord, meeting_id)
+    meeting = _lock_meeting(session, meeting_id)
     if not meeting:
         raise NotFoundException("未找到会议记录")
     if meeting.status in (MeetingStatus.UPLOADING, MeetingStatus.TRANSCRIBING):
@@ -797,6 +802,36 @@ async def get_meeting(
     meeting = session.get(MeetingRecord, meeting_id)
     if not meeting:
         raise NotFoundException("未找到会议记录")
+    return success_response(_enrich_meeting(meeting, session).model_dump())
+
+
+@router.patch("/records/{meeting_id}", response_model=dict)
+def update_meeting(
+    meeting_id: UUID,
+    body: MeetingMetadataUpdate,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_permission("meeting.write")),
+):
+    """Update basic meeting details without moving a historical attendance record."""
+    fields = body.model_dump(exclude_none=True)
+    if not fields:
+        raise ValidationException("至少需要提供一个会议基本信息字段")
+    meeting = _lock_meeting(session, meeting_id)
+    if not meeting:
+        raise NotFoundException("未找到会议记录")
+    changes = {key: value for key, value in fields.items() if value != getattr(meeting, key)}
+    if changes:
+        if meeting.status == MeetingStatus.ARCHIVED:
+            raise AtlasException("已归档会议不能修改基本信息", code=409)
+        if (meeting.summary or meeting.attendance_snapshot is not None
+                or meeting.status == MeetingStatus.SUMMARIZED) and {"meeting_date", "meeting_type"} & changes.keys():
+            raise AtlasException("会议已有纪要或考勤记录，不能修改日期或类型", code=409)
+        for key, value in changes.items():
+            setattr(meeting, key, value)
+        meeting.summary_generation_id = None
+        meeting.updated_at = now_cn()
+        session.add(meeting)
+        session.commit()
     return success_response(_enrich_meeting(meeting, session).model_dump())
 
 
@@ -1031,6 +1066,12 @@ async def summarize_meeting(
     meeting = _lock_meeting(session, meeting_id)
     if not meeting:
         raise NotFoundException("未找到会议记录")
+    if meeting.status in (MeetingStatus.UPLOADING, MeetingStatus.TRANSCRIBING):
+        raise AtlasException("会议正在转写，请等待转写完成后再生成总结", code=409)
+    if (body and body.require_confirmed_attendance and policy and not policy.roster_starts_on
+            and meeting.meeting_type == MeetingType.MORNING and meeting.meeting_date
+            and meeting.meeting_date >= policy.starts_on):
+        raise AtlasException("当前早会使用旧考勤规则，请在会议详情页核对考勤后生成总结", code=409)
     roster_version = None
     roster = None
     roster_day = meeting.meeting_date
@@ -1147,7 +1188,7 @@ async def summarize_meeting(
                             continue
         except Exception as e:
             logger.exception("LLM streaming failed: %s", e)
-            yield f"data: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'error': 'AI 纪要服务请求失败，请重试'}, ensure_ascii=False)}\n\n"
 
         # Partial streams must not replace the confirmed summary or attendance.
         if completed and full_text.strip():
@@ -1166,6 +1207,7 @@ async def summarize_meeting(
                         m.summary = full_text
                         if m.status != MeetingStatus.ARCHIVED:
                             m.status = MeetingStatus.SUMMARIZED
+                        saved_status = m.status
                         if attendance_snapshot is not None:
                             m.attendance_snapshot = attendance_snapshot
                         m.updated_at = now_cn()
@@ -1180,6 +1222,8 @@ async def summarize_meeting(
                         db.commit()
                 if not saved:
                     yield f"data: {json.dumps({'error': '考勤名单、总结请求或会议已变更，本次结果未保存'}, ensure_ascii=False)}\n\n"
+                else:
+                    yield f"data: {json.dumps({'saved': True, 'status': saved_status})}\n\n"
             except Exception as e:
                 logger.error("Failed to save summary: %s", e)
                 yield f"data: {json.dumps({'error': '会议纪要保存失败，请重试'}, ensure_ascii=False)}\n\n"
