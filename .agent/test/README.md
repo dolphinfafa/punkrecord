@@ -2,7 +2,7 @@
 
 每次功能更新必须同步相关测试代码和本目录用例。未执行的项目明确写“未验证”，不得以构建成功替代业务验收。
 
-2.1.3 发布范围与测试见 [版本说明](../../updates/2.1.3.md) 和 [工作记录](../../milestone/2026-12-08.md)；重点回归 L0 奖励预览、任务弹窗及会议 MCP。
+2.1.3 发布范围与测试见 [版本说明](../../updates/2.1.3.md) 和 [验证报告](report-2026-12-08.md)；重点回归 L0 奖励预览、任务弹窗及会议 MCP。
 
 2.1.2 当日早会考勤及发布见 [工作记录](../../milestone/2026-11-24.md) 和 [当日测试报告](report-2026-11-24.md)。后端运行 `tests/test_daily_attendance_roster.py`；浏览器使用 `BROWSER_ATTENDANCE_FIXTURE=1` 启动本机隔离 fixture，再运行 `node scripts/test-daily-attendance-ui.cjs`。模拟总结，无真实 LLM 或业务扣款。
 
