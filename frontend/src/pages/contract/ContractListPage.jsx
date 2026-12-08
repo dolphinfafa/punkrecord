@@ -3,6 +3,7 @@ import { Plus, FileText, Calendar, ChevronLeft, ChevronRight, Paperclip } from '
 import contractApi from '@/api/contract';
 import CreateContractModal from './components/CreateContractModal';
 import ContractAttachmentsModal from './components/ContractAttachmentsModal';
+import './ContractListPage.css';
 
 // Status mapping
 const STATUS_MAP = {
@@ -75,11 +76,11 @@ export default function ContractListPage() {
         ));
     };
 
-    if (loading) return <div className="page-content"><div className="loading">加载中...</div></div>;
-    if (error) return <div className="page-content"><div className="error">错误: {error}</div></div>;
+    if (loading) return <div className="page-content contract-list-page"><div className="loading">加载中...</div></div>;
+    if (error) return <div className="page-content contract-list-page"><div className="error">错误: {error}</div></div>;
 
     return (
-        <div className="page-content">
+        <div className="page-content contract-list-page">
             <div className="toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
                 <div className="toolbar-left">
                     {/* Filter controls could go here */}
@@ -94,15 +95,22 @@ export default function ContractListPage() {
                 </button>
             </div>
 
-            <div className="data-table-container">
-                <table className="data-table">
+            {contracts.length === 0 && (
+                <div className="data-table-container contract-list-empty">
+                    <FileText size={48} opacity={0.5} />
+                    <p>暂无合同数据</p>
+                    <button className="btn btn-primary" onClick={handleCreate}>创建第一个合同</button>
+                </div>
+            )}
+            {contracts.length > 0 && <div className="data-table-container contract-table-container" tabIndex={0} role="region" aria-label="合同列表">
+                <table className="data-table contract-table">
                     <thead>
                         <tr>
-                            <th>合同编号</th>
-                            <th>名称</th>
+                            <th className="contract-number-col">合同编号</th>
+                            <th className="contract-name-col">名称</th>
                             <th>类型</th>
-                            <th>甲方</th>
-                            <th>乙方</th>
+                            <th className="contract-party-col">甲方</th>
+                            <th className="contract-party-col">乙方</th>
                             <th className="text-right">总金额</th>
                             <th className="text-right">待付款金额</th>
                             <th>签约日期</th>
@@ -112,35 +120,21 @@ export default function ContractListPage() {
                         </tr>
                     </thead>
                     <tbody>
-                        {contracts.length === 0 ? (
-                            <tr>
-                                <td colSpan="11" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-secondary)' }}>
-                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
-                                        <FileText size={48} opacity={0.5} />
-                                        <p>暂无合同数据</p>
-                                        <button
-                                            className="btn btn-primary"
-                                            onClick={handleCreate}
-                                        >
-                                            创建第一个合同
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                        ) : (
-                            contracts.map(contract => {
+                        {contracts.map(contract => {
                                 const statusInfo = STATUS_MAP[contract.status] || { label: contract.status, color: '' };
+                                const partyA = counterpartyMap[contract.party_a_id] || '-';
+                                const partyB = counterpartyMap[contract.party_b_id] || '-';
                                 return (
                                     <tr key={contract.id}>
-                                        <td style={{ fontFamily: 'monospace' }}>{contract.contract_no}</td>
-                                        <td style={{ fontWeight: 500 }}>{contract.name}</td>
+                                        <td className="contract-number-col"><span className="contract-number" title={contract.contract_no}>{contract.contract_no}</span></td>
+                                        <td className="contract-name-col"><span className="contract-cell-text" title={contract.name}>{contract.name}</span></td>
                                         <td>
                                             <span className="badge">
                                                 {TYPE_MAP[contract.contract_type] || contract.contract_type}
                                             </span>
                                         </td>
-                                        <td>{counterpartyMap[contract.party_a_id] || '-'}</td>
-                                        <td>{counterpartyMap[contract.party_b_id] || '-'}</td>
+                                        <td className="contract-party-col"><span className="contract-cell-text" title={partyA}>{partyA}</span></td>
+                                        <td className="contract-party-col"><span className="contract-cell-text" title={partyB}>{partyB}</span></td>
                                         <td className="text-right" style={{ fontFamily: 'monospace' }}>
                                             {Number(contract.amount_total || 0).toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' })}
                                         </td>
@@ -148,7 +142,7 @@ export default function ContractListPage() {
                                             {Number(contract.pending_amount || 0).toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' })}
                                         </td>
                                         <td>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                            <div className="contract-date">
                                                 <Calendar size={14} className="text-secondary" />
                                                 {contract.sign_date || '-'}
                                             </div>
@@ -181,14 +175,13 @@ export default function ContractListPage() {
                                         </td>
                                     </tr>
                                 );
-                            })
-                        )}
+                            })}
                     </tbody>
                 </table>
-            </div>
+            </div>}
 
             {total > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 0', marginTop: '8px' }}>
+                <div className="contract-pagination" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 0', marginTop: '8px' }}>
                     <span style={{ fontSize: '13px', color: '#64748b' }}>共 {total} 条记录</span>
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                         <button className="btn btn-sm btn-outline-secondary" disabled={page <= 1} onClick={() => setPage(p => p - 1)} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>

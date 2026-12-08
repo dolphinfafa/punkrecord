@@ -62,6 +62,7 @@ PUNKRECORD_MYSQL_TESTS=1 /opt/miniconda3/envs/punkrecord/bin/python -m pytest -q
 11. 员工工资执行 `node scripts/test-employee-salary-ui.cjs`，使用本机临时服务，覆盖1440/390px管理员、非管理员L0和普通员工。L0测试角色只有 `iam.read`，验证只改工资不扩大资料权限；同时验证保存重开、普通员工不读取工资及公开响应无工资。截图为 `/tmp/punkrecord-ui/employee-salary-*.png`，独立 `l0_token` 不得用于真实业务环境。
 12. 奖励预览使用 `BROWSER_REWARD_FIXTURE=1` 启动全新本机临时服务，再执行 `node scripts/test-reward-preview-ui.cjs`。使用本机前端地址，在1440/390px核对L0试算、普通员工隐藏、计划调整、旧金额409后重新确认、单次入账、工资缺失及驳回。截图为 `/tmp/punkrecord-ui/reward-*.png`；后端对应 `tests/test_beli_workflow.py`。
 13. 任务弹窗防误关使用全新本机临时服务，执行 `node scripts/test-task-editor-ui.cjs`。覆盖待办、工作台、项目详情、开发进度四个入口以及桌面、矮窗口、手机三种视口；断言边距、滚动、误点后草稿保留、取消/关闭和实际创建。截图为 `/tmp/punkrecord-ui/task-editor-*.png`。
+14. 合同列表布局使用 `BROWSER_CONTRACT_FIXTURE=1` 启动全新本机临时服务，再执行 `node scripts/test-contract-list-ui.cjs`；在1920/1440/390px验证长名称、列宽、行高、内部滚动、固定表头、大额金额、空态及编辑/附件/分页。截图为 `/tmp/punkrecord-ui/contract-list-*.png`。
 
 ## 每次更新的交付记录
 

@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlmodel import SQLModel, Session, create_engine
 from app import models
-from app.api import auth, iam, todo, project, beli, meeting
+from app.api import auth, iam, todo, project, beli, meeting, contract
 from app.core.config import settings
 from app.core.database import get_session
 from app.core.exceptions import AtlasException
@@ -56,6 +56,12 @@ beli.save_file = lambda directory, name, content, mime: images.update({name: con
 beli.get_file = lambda directory, name: (images[name], '')
 for router in (auth.router, iam.router, todo.router, project.router, beli.router, meeting.router):
     app.include_router(router, prefix="/api/v1")
+if os.environ.get("BROWSER_CONTRACT_FIXTURE") == "1":
+    contract.save_file = beli.save_file
+    contract.get_file = beli.get_file
+    contract.delete_file = lambda directory, name: images.pop(name, None)
+    contract.get_download_url = lambda directory, name: None
+    app.include_router(contract.router, prefix="/api/v1")
 
 
 def session_dependency():

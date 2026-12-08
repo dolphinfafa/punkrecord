@@ -4,6 +4,7 @@ import '@/pages/finance/FinanceLayout.css'; // Reuse styles
 
 export default function ContractLayout() {
     const location = useLocation();
+    const isContractList = location.pathname.replace(/\/$/, '') === '/contract/list';
 
     if (location.pathname === '/contract' || location.pathname === '/contract/') {
         return <Navigate to="/contract/list" replace />;
@@ -28,7 +29,7 @@ export default function ContractLayout() {
                     </NavLink>
                 </nav>
             </div>
-            <div className="finance-content">
+            <div className={`finance-content${isContractList ? ' contract-list-content' : ''}`}>
                 <Outlet />
             </div>
         </div>

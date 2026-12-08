@@ -23,6 +23,14 @@
 
 自动化：`test_beli_workflow.py`、`test_project_workflow.py`、`test_mcp_todo_tools.py`、`test_todo_ordering.py`、`test_todo_details.py`、`scripts/test-planning-ui.cjs`、`scripts/test-todo-details-ui.cjs`、`scripts/test-task-editor-ui.cjs`。
 
+## 合同列表
+
+| 编号 | 场景 | 预期 |
+|---|---|---|
+| CONTRACT-01 | 1920/1440/390px，普通及超长中英文合同名称、甲乙方名称、长编号、大额金额、21条数据及空态 | 宽屏使用可用宽度；名称至少244px、甲乙方各180px；最长两行、悬停保留原文，金额完整，表格独立滚动、表头固定、分页可见；编辑、附件、翻页及交易方导航不受影响 |
+
+自动化：`scripts/test-contract-list-ui.cjs`（隔离SQLite及合成合同）。
+
 ## 请假与权限
 
 | 编号 | 场景 | 预期 |
