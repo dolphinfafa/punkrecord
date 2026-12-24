@@ -100,7 +100,7 @@ AI Agent 工作流（`link.agent_status` 字段，独立于 `todo.status`）：
    - 上午半天 = 0.5 天，下午半天 = 0.5 天，全天 = 1.0 天
    - 默认跳过周末，按贝利页面维护的节假日/调休覆盖日历计算
 3. 仅创建 `LeaveRequest`，独立通知直属主管，不生成待办
-4. 所有在职 L0 可查看、批准和驳回全员待审批申请。其他主管列表显示直属下属，原上级链审批权保留。禁止自审，首个有效决定生效。
+4. 所有在职 L0 可查看、批准和驳回全员待审批申请。其他主管列表显示直属下属，原上级链审批权保留。禁止自审，首个有效决定生效。其他有权限的旧窗口收到 409，显示实际结果并刷新。微信发送不占用审批事务。
 5. 不改动任何 TodoItem；历史请假待办隐藏并禁止状态操作
 6. 批准后按计算天数扣减假期余额，写入独立流水；补批上午请假同时重算当天早会扣款
 7. 小程序 `pages/todo` 包含请假提交、历史记录、经理审批功能
@@ -161,6 +161,8 @@ AI Agent 工作流（`link.agent_status` 字段，独立于 `todo.status`）：
 - 后端 ChangeLog 模型存储在 shared.py，API 路由前缀 `/api/v1/changelog`
 
 ### 1.9 会议记录
+
+- **纪要输入规则（2026-12-24）** 有转写时先保存编辑，至少一段正文有效。提示词留空使用默认，输入纯空白则提示修改。无转写时可在自定义框手填会议记录，预设和历史纪要只能作为补充。校验失败保留现有纪要与考勤结果。
 
 - **MCP 会议处理（2.1.3）**：`create_meeting` 返回 ID；录音用 `upload_meeting_audio`，文稿用 `upload_meeting_transcript`。录音用 `get_meeting` 等待转写完成后再调用 `generate_meeting_summary`；可用 `update_meeting` 修正基本信息。大录音由客户端直传 multipart，早会仍需要人工保存当前考勤名单后传版本号，不从转录猜考勤。
 - 上传音频文件 → 后台异步调用豆包 ASR 转写（含说话人分离）
@@ -311,6 +313,7 @@ conda activate punkrecord
 - **后端**：端口 15085（Uvicorn，Conda `punkrecord`，Python 3.10.0）
 - **前端**：开发域名的 `/punkrecord/` 由本机 Nginx 提供 `frontend/.dev-preview/dist/`，直连 15173 由 PM2 下的 Vite Preview 提供同一构建；不对公网提供 Vite 源码转换。Nginx 的 `/punkrecord/api/` 和直连预览代理均指向 15085。
 - **数据库**：`punkrecord_local`（本地 MySQL 3306）
+- **测试库迁移**：在 `backend/` 下使用 Conda `punkrecord`，核对环境、目标库和当前版本后，运行 `scripts/upgrade_beli_dev.py` 备份并升级。合同草稿迁移 `20261224_0001` 扩容阶段交付物列。核对迁移前后正文摘要、行数与列类型。回退应用时保留宽列，避免截断新合同。
 - **启停**：服务器用 PM2 管理，后端使用 Conda `punkrecord`；更新开发网页时在 `frontend/` 运行 `VITE_BASE=/punkrecord/ VITE_API_BASE_URL=/punkrecord/api/v1 npm run build -- --outDir .dev-preview/dist`。本地热更新仍可启动 Vite，避免占用已预览的 15173。正式根路径构建和 API 默认值不变。
 
 **PM2 管理与停服恢复（2026-10-15）**：

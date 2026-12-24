@@ -1,5 +1,7 @@
 .meeting-list-container {
-    padding: 2rem;
+    padding: clamp(0.5rem, 2vw, 2rem);
+    min-width: 0;
+    container-type: inline-size;
     max-width: 1400px;
     margin: 0 auto;
     animation: meetingFadeIn 0.4s ease-out;
@@ -18,6 +20,8 @@
 
 .meeting-header {
     display: flex;
+    flex-wrap: wrap;
+    row-gap: 0.75rem;
     justify-content: space-between;
     align-items: center;
     margin-bottom: 2rem;
@@ -40,6 +44,8 @@
 
 .meeting-header-actions {
     display: flex;
+    flex-wrap: wrap;
+    row-gap: 0.75rem;
     align-items: center;
     gap: 0.75rem;
 }
@@ -131,12 +137,15 @@
     border-radius: 12px;
     border: 1px solid #e2e8f0;
     box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
-    overflow: hidden;
+    overflow-x: auto;
 }
 
 .meeting-table {
     width: 100%;
-    border-collapse: collapse;
+    min-width: 1090px;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
 }
 
 .meeting-table thead {
@@ -144,7 +153,7 @@
 }
 
 .meeting-table th {
-    padding: 0.85rem 1rem;
+    padding: 0.75rem 0.625rem;
     text-align: left;
     font-size: 0.85rem;
     font-weight: 600;
@@ -154,7 +163,7 @@
 }
 
 .meeting-table td {
-    padding: 0.85rem 1rem;
+    padding: 0.75rem 0.625rem;
     border-bottom: 1px solid #f0f0f0;
     font-size: 0.9rem;
     color: #2d3748;
@@ -178,6 +187,65 @@
     align-items: center;
     gap: 0.5rem;
     font-weight: 500;
+}
+
+.meeting-preview {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.meeting-preview > * {
+    display: block;
+}
+
+.meeting-preview:not(.expanded) > *,
+.meeting-table .col-creator {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.meeting-expand {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    padding: 6px;
+    color: #526480;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.meeting-expand:hover { background: #e2e8f0; }
+.meeting-expand[aria-expanded=true] svg { transform: rotate(180deg); }
+
+.meeting-table :is(th:last-child, .col-actions) {
+    position: sticky;
+    right: 0;
+    text-align: center;
+    background: #fff;
+    box-shadow: -1px 0 #e2e8f0;
+}
+
+.meeting-table th:last-child { background: #f8f9fa; }
+.meeting-row:hover .col-actions { background: #f7fafc; }
+
+@container (max-width: 520px) {
+    .meeting-title-cell .title-icon { display: none; }
+    .meeting-expand { order: -1; }
+
+    .meeting-header-actions,
+    .meeting-header-actions .search-box {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .meeting-header-actions .search-input {
+        flex: 1;
+        min-width: 0;
+    }
 }
 
 .title-icon {

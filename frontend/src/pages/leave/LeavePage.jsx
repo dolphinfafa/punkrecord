@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Plus, Check, X, RefreshCw } from 'lucide-react';
 import Pagination from '@/components/common/Pagination';
 import client from '@/api/client';
-import { todoApi } from '@/api/todo';
+import { todoApi, reviewLeave } from '@/api/todo';
 import '@/pages/beli/BeliPage.css';
 
 const types = { annual: '年假', maternity: '产假', marriage: '婚假', personal: '事假', sick: '病假' };
 const statuses = { pending: '待审批', approved: '已批准', rejected: '已拒绝', cancelled: '已取消' };
 export default function LeavePage() {
     const [rows, setRows] = useState([]), [tab, setTab] = useState('my'), [page, setPage] = useState(1);
+    const [notice, setNotice] = useState('');
     const [total, setTotal] = useState(0);
     const [profile, setProfile] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState('');
     const [dialog, setDialog] = useState(null), [form, setForm] = useState({}), [busy, setBusy] = useState(false);
@@ -21,16 +22,15 @@ export default function LeavePage() {
         } catch (err) { setError(err.response?.data?.message || err.message); }
         finally { setLoading(false); }
     }, [tab, page]);
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { setNotice(''); load(); }, [load]);
     const field = (name, value) => setForm(prev => ({ ...prev, [name]: value }));
     const submit = async e => {
-        e.preventDefault(); setBusy(true); setError('');
+        e.preventDefault(); setBusy(true); setError(''); setNotice('');
         try {
             if (dialog === 'create') await todoApi.createLeave({ leave_type: form.leave_type, reason: form.reason,
                 start_at: `${form.start_date}T${form.start_half === 'am' ? '10:00:00' : '14:00:00'}`,
                 end_at: `${form.end_date}T${form.end_half === 'am' ? '12:00:00' : '19:00:00'}` });
-            else if (form.action === 'approve') await todoApi.approveLeave(dialog.id);
-            else await todoApi.rejectLeave(dialog.id, form.reason);
+            else setNotice(await reviewLeave(dialog.id, form.action, form.reason));
             setDialog(null); await load();
         } catch (err) { setError(err.response?.data?.message || err.message); }
         finally { setBusy(false); }
@@ -38,6 +38,7 @@ export default function LeavePage() {
     return <div className="page-content beli-page"><header className="beli-heading"><h1>请假管理</h1><div className="beli-toolbar"><button title="刷新" disabled={loading} onClick={load}><RefreshCw size={18} /></button>{profile?.manager_user_id && <button onClick={() => { setDialog('create'); setForm({ leave_type: 'annual', start_half: 'am', end_half: 'pm', start_date: '', end_date: '', reason: '' }); }}><Plus size={16} />申请请假</button>}</div></header>
         <nav className="beli-tabs"><button className={tab === 'my' ? 'active' : ''} onClick={() => { setTab('my'); setPage(1); }}>我的请假</button><button className={tab === 'team' ? 'active' : ''} onClick={() => { setTab('team'); setPage(1); }}>待我审批</button></nav>
         <div className="beli-leave">{Object.entries(profile?.leave_balances || {}).map(([type, days]) => <div key={type}><span>{types[type]}</span><b>{days} 天</b></div>)}</div>
+        {notice && tab === 'team' && !dialog && <p role="status">{notice}</p>}
         {error && !dialog && <div role="alert" className="beli-error">{error}</div>}
         <div className="beli-table-wrap"><table><thead><tr><th>申请人</th><th>类型</th><th>起止时间</th><th>状态</th><th>原因 / 审批意见</th><th>操作</th></tr></thead><tbody>{rows.map(row => <tr key={row.id}><td>{row.applicant_name}</td><td>{types[row.leave_type]}</td><td>{row.start_at.replace('T', ' ')}<br />{row.end_at.replace('T', ' ')}</td><td>{statuses[row.status]}</td><td>{row.reason}<br />{row.review_comment}</td><td>{tab === 'team' && <button onClick={() => { setDialog(row); setForm({ action: 'approve', reason: '' }); }}><Check size={16} />审批</button>}</td></tr>)}</tbody></table></div>
         {loading ? <div className="beli-empty">加载中...</div> : !rows.length && <div className="beli-empty">暂无请假记录</div>}

@@ -1,9 +1,9 @@
 """Opt-in MySQL row-lock verification, using a disposable local database only."""
 import os
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime, timedelta
 from decimal import Decimal
-from threading import Barrier
+from threading import Barrier, Event
 from uuid import uuid4
 
 import pytest
@@ -90,7 +90,7 @@ def test_concurrent_reward_credits_once(mysql_db):
     with Session(engine) as session:
         todo = TodoItem(our_entity_id=entity_id, assignee_user_id=employee_id, creator_user_id=boss_id,
             title='Task', source_type='custom', source_id=str(uuid4()), action_type='do', status='done',
-            due_at=datetime(2026, 10, 20, 18), submitted_at=now_cn(), done_at=now_cn(), estimated_hours=Decimal('2'))
+            due_at=now_cn() + timedelta(days=1), submitted_at=now_cn(), done_at=now_cn(), estimated_hours=Decimal('2'))
         session.add(todo); session.flush(); queue_reward(session, todo); session.commit(); todo_id = todo.id
     barrier = Barrier(2)
     def review(index):
@@ -113,7 +113,7 @@ def test_concurrent_zero_hours_and_reward_review_are_serialized(mysql_db):
     with Session(engine) as session:
         todo = TodoItem(our_entity_id=entity_id, assignee_user_id=employee_id, creator_user_id=boss_id,
             title='Hours race', source_type='custom', source_id=str(uuid4()), action_type='do', status='done',
-            due_at=datetime(2026, 10, 20, 18), submitted_at=now_cn(), done_at=now_cn(), estimated_hours=Decimal('2'))
+            due_at=now_cn() + timedelta(days=1), submitted_at=now_cn(), done_at=now_cn(), estimated_hours=Decimal('2'))
         session.add(todo); session.flush(); queue_reward(session, todo); session.commit(); todo_id = todo.id
     barrier = Barrier(2)
     def act(action):
@@ -164,3 +164,132 @@ def test_old_read_view_cannot_revert_new_summary_attendance(mysql_db):
     with Session(engine) as session:
         assert account_for(session, employee_id)[1].balance == 1000
         assert not session.exec(select(BeliLedger).where(BeliLedger.kind == 'attendance')).all()
+
+
+def test_stage_contract_upgrade_preserves_data(mysql_db):
+    from importlib import import_module
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import inspect
+    from sqlalchemy.dialects.mysql import LONGTEXT
+    from sqlalchemy.exc import DataError
+    from app.models.project import Project, ProjectStage
+
+    engine, (boss_id, _, _) = mysql_db
+    migration = import_module('db_migrations.versions.20261224_0001_stage_deliverables')
+    def column_type():
+        return next(c['type'] for c in inspect(engine).get_columns('project_stage') if c['name'] == 'deliverables')
+
+    assert isinstance(column_type(), LONGTEXT)
+    with engine.begin() as conn:
+        conn.execute(text('ALTER TABLE project_stage MODIFY deliverables VARCHAR(255) NULL'))
+    with Session(engine) as session:
+        project = Project(project_no='contract', name='测试', project_type='b2b',
+                          owner_user_id=boss_id, pm_user_id=boss_id, current_stage_code='contract')
+        session.add(project); session.flush()
+        stage = ProjectStage(project_id=project.id, stage_code='contract', stage_name='合同',
+                             sequence_no=1, deliverables='旧' * 255)
+        session.add(stage); session.commit()
+        key = stage.id
+        stage.deliverables = '长' * 256
+        with pytest.raises(DataError):
+            session.commit()
+        session.rollback()
+    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        migration.upgrade()
+        migration.upgrade()
+    assert isinstance(column_type(), LONGTEXT)
+    with Session(engine) as session:
+        stage = session.get(ProjectStage, key)
+        assert stage.deliverables == '旧' * 255
+        for size in (256, 699, 30000):
+            draft = ('正文\n' * size)[:size - 9] + 'END-C6-84'
+            stage.deliverables = draft
+            session.commit()
+            session.refresh(stage)
+            assert stage.deliverables == draft
+
+
+@pytest.mark.parametrize('include_manager', [False, True])
+def test_concurrent_leave_review_while_notification_waits(mysql_db, monkeypatch, include_manager):
+    import asyncio
+    from fastapi import BackgroundTasks
+    from app.api import todo
+    from app.core.exceptions import AtlasException
+    from app.models.shared import WeChatNotifyBinding, WeChatPendingNotification
+    from app.models.todo import LeaveRequest, LeaveStatus, NotificationLog
+
+    engine, (boss_id, employee_id, _) = mysql_db
+    with Session(engine) as session:
+        second = User(display_name='Other L0')
+        manager = User(display_name='Manager', manager_user_id=boss_id)
+        session.add_all([second, manager, BeliPolicy(starts_on=date(2020, 1, 1))])
+        session.flush()
+        employee = session.get(User, employee_id)
+        employee.manager_user_id = manager.id
+        employee.leave_annual_remaining = 5
+        leave = LeaveRequest(applicant_user_id=employee_id, leave_type='annual',
+                             start_at=datetime(2026, 10, 16, 10), end_at=datetime(2026, 10, 16, 12))
+        session.add_all([leave, WeChatNotifyBinding(user_id=employee_id, msg_service_key='synthetic')])
+        session.commit()
+        key = leave.id
+        reviewers = [boss_id, second.id]
+        if include_manager:
+            reviewers.append(manager.id)
+
+    started, release = Event(), Event()
+    def delayed_send(*args):
+        started.set()
+        release.wait(timeout=10)
+        return todo.SendOutcome.CHANNEL_INACTIVE, 'offline'
+    monkeypatch.setattr(todo, 'send_wechat_text', delayed_send)
+    ready = Barrier(len(reviewers))
+
+    def review(index):
+        tasks = BackgroundTasks()
+        with Session(engine) as session:
+            actor = session.get(User, reviewers[index])
+            stale = session.get(LeaveRequest, key)
+            assert stale.status == LeaveStatus.PENDING
+            ready.wait(timeout=5)
+            try:
+                if index == 2:
+                    todo.reject_leave_request(tasks, key, todo.TodoReviewAction(comment='reject'), session, actor)
+                else:
+                    todo.approve_leave_request(tasks, key, session, actor)
+            except AtlasException as exc:
+                assert exc.code == 409 and not tasks.tasks
+                return exc.message
+        asyncio.run(tasks())
+        return 'winner'
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = [pool.submit(review, i) for i in range(len(reviewers))]
+        try:
+            assert started.wait(timeout=5)
+            def check_pending():
+                with Session(engine) as session:
+                    return todo.list_team_pending_leave_requests(session, session.get(User, boss_id))['data']
+            assert pool.submit(check_pending).result(timeout=3) == []
+            # Every stale window must finish while the winning request's notification waits.
+            completed = as_completed(results, timeout=3)
+            for _ in reviewers[1:]:
+                assert '无需重复审批' in next(completed).result()
+        finally:
+            release.set()
+        outcomes = [future.result() for future in results]
+
+    with Session(engine) as session:
+        leave = session.get(LeaveRequest, key)
+        approved = leave.status == LeaveStatus.APPROVED
+        assert leave.status in (LeaveStatus.APPROVED, LeaveStatus.REJECTED)
+        assert outcomes.count('winner') == 1
+        assert reviewers[outcomes.index('winner')] == leave.approved_by_user_id
+        label = '已批准' if approved else '已驳回'
+        assert sum(label in result for result in outcomes) == len(reviewers) - 1
+        assert approved or include_manager
+        retry = session.exec(select(WeChatPendingNotification)).one()
+        assert retry.recipient_user_id == employee_id and str(key) in retry.payload
+        assert session.get(User, employee_id).leave_annual_remaining == (4.5 if approved else 5)
+        assert len(session.exec(select(BeliLedger).where(BeliLedger.kind == 'leave')).all()) == int(approved)
+        assert len(session.exec(select(NotificationLog).where(NotificationLog.leave_id == key)).all()) == 1

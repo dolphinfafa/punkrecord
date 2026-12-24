@@ -7,12 +7,12 @@ from app.models.base import now_cn
 from uuid import UUID, uuid4
 from datetime import datetime, time, timedelta
 from pathlib import Path
-from fastapi import APIRouter, Depends, Query, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, UploadFile, File
 from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 from app.core.database import get_session
 from app.core.auth import get_current_user, require_permission
-from app.core.exceptions import NotFoundException, ValidationException
+from app.core.exceptions import AtlasException, NotFoundException, ValidationException
 from app.core.response import success_response
 from app.models.iam import User, OurEntity, UserStatus
 from app.models.todo import (
@@ -180,7 +180,19 @@ def _notify_manager(user_id: UUID, todo: TodoItem, session: Session, event_type:
     _send_wechat_for_todo(user.manager_user_id, todo, session, event_type)
 
 
-def _notify_leave(user_id, leave, session, label):
+def _send_leave_notification(bind, user_id, key, text):
+    """Run after commit, without holding the leave, policy or employee locks."""
+    try:
+        outcome, error = send_wechat_text(key, text)
+        if outcome is SendOutcome.CHANNEL_INACTIVE:
+            with Session(bind) as retry:
+                enqueue_wechat_notification(retry, user_id, None, "leave_notification", text, error)
+                retry.commit()
+    except Exception:
+        logger.exception("Leave notification unavailable")
+
+
+def _notify_leave(user_id, leave, session, label, background_tasks):
     """Leave notifications have their own identity, not a synthetic TodoItem."""
     session.add(NotificationLog(leave_id=leave.id, recipient_user_id=user_id,
         channel=NotificationChannel.IN_APP, status=NotificationStatus.SENT, sent_at=now_cn()))
@@ -190,12 +202,9 @@ def _notify_leave(user_id, leave, session, label):
     if binding:
         applicant = session.get(User, leave.applicant_user_id)
         text = f"{label}（请假单号:{leave.id}）\n申请人:{applicant.display_name}\n{leave.start_at} 至 {leave.end_at}"
-        try:
-            outcome, error = send_wechat_text(binding.msg_service_key, text)
-            if outcome is SendOutcome.CHANNEL_INACTIVE:
-                enqueue_wechat_notification(session, user_id, None, "leave_notification", text, error)
-        except Exception:
-            logger.exception("Leave notification unavailable")
+        background_tasks.add_task(
+            _send_leave_notification, session.get_bind(), user_id, binding.msg_service_key, text
+        )
 
 
 def _without_leave_todos(query):
@@ -586,7 +595,8 @@ async def get_todo_badge_counts(
 # ─── Leave requests ───────────────────────────────────────────────────────────
 
 @router.post("/leaves", response_model=dict)
-async def create_leave_request(
+def create_leave_request(
+    background_tasks: BackgroundTasks,
     data: LeaveRequestCreate,
     session: Session = Depends(get_session),
     current_user: User = Depends(require_permission("todo.write"))
@@ -635,7 +645,7 @@ async def create_leave_request(
 
     manager = session.get(User, current_user.manager_user_id)
     if manager:
-        _notify_leave(manager.id, leave, session, "请假申请待审批")
+        _notify_leave(manager.id, leave, session, "请假申请待审批", background_tasks)
         session.commit()
 
     return success_response(_enrich_leave(leave, session))
@@ -694,7 +704,7 @@ async def list_my_leave_requests(
 
 
 @router.get("/leaves/team/pending", response_model=dict)
-async def list_team_pending_leave_requests(
+def list_team_pending_leave_requests(
     session: Session = Depends(get_session),
     current_user: User = Depends(_leave_access("todo.read"))
 ):
@@ -708,8 +718,30 @@ async def list_team_pending_leave_requests(
     return success_response([_enrich_leave(item, session) for item in requests])
 
 
+def _lock_pending_leave(session, leave_id, reviewer):
+    """Use a current read even if authentication already opened a MySQL snapshot."""
+    leave = session.exec(
+        select(LeaveRequest).where(LeaveRequest.id == leave_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).first()
+    if not leave:
+        raise NotFoundException("未找到请假申请")
+    applicant = session.get(User, leave.applicant_user_id)
+    if not applicant:
+        raise NotFoundException("未找到请假申请人")
+    _require_leave_reviewer(session, reviewer, applicant)
+    if leave.status != LeaveStatus.PENDING:
+        status = {LeaveStatus.APPROVED: "已批准", LeaveStatus.REJECTED: "已驳回",
+                  LeaveStatus.CANCELLED: "已取消"}[leave.status]
+        session.rollback()
+        raise AtlasException(f"该请假申请{status}，无需重复审批", code=409)
+    return leave, applicant
+
+
+# Blocking SQL waits must not stall the event loop or another request's cleanup.
 @router.post("/leaves/{leave_id}/approve", response_model=dict)
-async def approve_leave_request(
+def approve_leave_request(
+    background_tasks: BackgroundTasks,
     leave_id: UUID,
     session: Session = Depends(get_session),
     current_user: User = Depends(_leave_access("todo.write"))
@@ -717,17 +749,7 @@ async def approve_leave_request(
     """Approve leave request by L0 or a manager in the applicant's chain and deduct leave balance."""
     from app.models.beli import BeliPolicy
     session.exec(select(BeliPolicy).with_for_update()).first()
-    leave = session.exec(select(LeaveRequest).where(LeaveRequest.id == leave_id).with_for_update()).first()
-    if not leave:
-        raise NotFoundException("未找到请假申请")
-    if leave.status != LeaveStatus.PENDING:
-        raise ValidationException("仅待审批的请假可通过")
-
-    applicant = session.get(User, leave.applicant_user_id)
-    if not applicant:
-        raise NotFoundException("未找到请假申请人")
-
-    _require_leave_reviewer(session, current_user, applicant)
+    leave, applicant = _lock_pending_leave(session, leave_id, current_user)
 
     leave_days = _calc_leave_days(leave.start_at, leave.end_at, session)
     balance_field = _resolve_leave_balance_field(leave.leave_type)
@@ -751,7 +773,7 @@ async def approve_leave_request(
     # Reconciliation locks employee accounts in ID order before this single-user debit.
     change_leave(session, applicant.id, leave.leave_type, -leave_days,
                  f"leave-approval:{leave.id}", "请假审批扣减", current_user.id)
-    _notify_leave(leave.applicant_user_id, leave, session, "请假已批准")
+    _notify_leave(leave.applicant_user_id, leave, session, "请假已批准", background_tasks)
 
     session.commit()
     session.refresh(leave)
@@ -759,25 +781,15 @@ async def approve_leave_request(
 
 
 @router.post("/leaves/{leave_id}/reject", response_model=dict)
-async def reject_leave_request(
+def reject_leave_request(
+    background_tasks: BackgroundTasks,
     leave_id: UUID,
     data: TodoReviewAction,
     session: Session = Depends(get_session),
     current_user: User = Depends(_leave_access("todo.write"))
 ):
     """Reject leave request by L0 or a manager in the applicant's chain."""
-    leave = session.exec(select(LeaveRequest).where(LeaveRequest.id == leave_id)
-                         .with_for_update().execution_options(populate_existing=True)).first()
-    if not leave:
-        raise NotFoundException("未找到请假申请")
-    if leave.status != LeaveStatus.PENDING:
-        raise ValidationException("仅待审批的请假可拒绝")
-
-    applicant = session.get(User, leave.applicant_user_id)
-    if not applicant:
-        raise NotFoundException("未找到请假申请人")
-
-    _require_leave_reviewer(session, current_user, applicant)
+    leave, _ = _lock_pending_leave(session, leave_id, current_user)
 
     leave.status = LeaveStatus.REJECTED
     leave.approved_by_user_id = current_user.id
@@ -786,7 +798,7 @@ async def reject_leave_request(
     leave.updated_at = now_cn()
     session.add(leave)
 
-    _notify_leave(leave.applicant_user_id, leave, session, "请假未通过")
+    _notify_leave(leave.applicant_user_id, leave, session, "请假未通过", background_tasks)
 
     session.commit()
     session.refresh(leave)

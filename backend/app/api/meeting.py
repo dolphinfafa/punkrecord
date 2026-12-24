@@ -1054,6 +1054,16 @@ def save_daily_attendance_roster(
     return result
 
 
+# Legacy clients append these preset instructions to the manual notes field.
+SUMMARY_PRESETS = (
+    '这是一次早会/站会，请重点关注：每人昨日完成事项、今日计划、遇到的阻塞问题。',
+    '这是一次周会，请重点总结：本周各人工作进展、下周计划、需要协调的事项。',
+    '这是一次复盘会议，请按照"做得好的、做得不好的、改进措施"三个方面来总结。',
+    '这是一次头脑风暴，请重点记录：提出的创意点子、讨论的可行性、最终筛选的方案。',
+    '请用简洁的要点列表格式生成纪要，不需要长段落描述。',
+)
+
+
 @router.post("/records/{meeting_id}/summarize", response_model=None)
 async def summarize_meeting(
     meeting_id: UUID,
@@ -1092,8 +1102,18 @@ async def summarize_meeting(
 
     custom_prompt = body.prompt if body and body.prompt else None
 
-    if not segments and not custom_prompt:
-        raise AtlasException("会议尚无转写内容，请上传音频转录或在自定义提示词中填写会议记录")
+    if custom_prompt and not custom_prompt.strip():
+        raise AtlasException("自定义提示词不能只有空白，请清空或填写有效内容")
+    if segments:
+        segments = [seg for seg in segments if (seg.content or "").strip()]
+        if not segments:
+            raise AtlasException("转写正文不能为空，请补充会议内容")
+    else:
+        notes = custom_prompt or ""
+        for preset in SUMMARY_PRESETS:
+            notes = notes.replace(preset, "")
+        if not notes.strip():
+            raise AtlasException("请填写本次会议记录，不能仅使用预设或上次纪要")
 
     speaker_mapping = meeting.speaker_mapping or {}
     attendees_list = list(meeting.attendees or [])

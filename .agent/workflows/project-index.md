@@ -92,6 +92,7 @@ punkrecord/
 - **Python 环境**：Conda 环境 `punkrecord`，开发服务器解释器 `/opt/miniconda3/envs/punkrecord/bin/python`（Python 3.10.0）
 - **开发服务守护**：`pm2-zheyang.service` 负责当前用户 PM2 的开机恢复；进程为 `punkrecord-backend` 和 `punkrecord-frontend`。调整进程后执行 `pm2 save`。
 - **RBAC 状态**：`ENFORCE_RBAC=True`，已正式启用前后端双层权限控制
+- **本地修复（2026-12-24，未发布）** 会议、功能清单、合同保存和重复请假审批。包含 MySQL 迁移 `20261224_0001`。见 [工作记录](../../milestone/2026-12-24.md) 和 [验证报告](../test/report-2026-12-24.md)。
 - **当前版本**：2.1.3，见 [版本说明](../../updates/2.1.3.md) 和 [发布记录](../../milestone/2026-12-08.md)。MCP有47个工具，无数据库迁移。生产沿用9086和Caddy，旧8086保持停用。
 - **任务奖励预览与弹窗（2026-12-07）**：L0审核前可看预计金额，改计划实时重算，金额变化后需再次确认。普通员工不见预览；任务表单点击遮罩不关闭。见 [开发记录](../../milestone/2026-12-07.md)。
 - **会议 MCP（2026-12-08）**：新增创建、基本信息编辑、录音上传和生成纪要，复用已有文稿导入。详见 [后端 API](backend-api.md) 的 MCP 服务章节。

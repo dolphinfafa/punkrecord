@@ -70,7 +70,7 @@ punkrecord/
 
 | 环境 | 后端端口 | 前端 | 数据库 |
 |------|----------|------|--------|
-| 开发 | 15085 | 15173 (Vite) | punkrecord_dev |
+| 开发 / 测试 | 15085 | 15173 (Vite Preview) | punkrecord_local |
 | 生产 | 9086 | Caddy (80/443) | punkrecord_deploy |
 
 生产部署流程：

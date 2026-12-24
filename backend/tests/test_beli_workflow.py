@@ -2,7 +2,7 @@
 import asyncio
 from datetime import datetime, timedelta, date
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -232,7 +232,7 @@ def test_task_required_fields_and_lifecycle(db):
     todo_id = resp.json()['data']['id']
     actor[0] = employee
     assert client.post(f'/api/v1/todo/{todo_id}/submit').status_code == 200
-    todo = session.get(TodoItem, todo_id)
+    todo = session.get(TodoItem, UUID(todo_id))
     assert todo.status == TodoStatus.PENDING_REVIEW and todo.submitted_at
     submitted = todo.submitted_at
     actor[0] = boss
@@ -256,7 +256,7 @@ def test_task_creation_defaults_hours_across_sources(db, hours, kind):
         payload['estimated_hours'] = hours
     response = client.post('/api/v1/todo', json=payload)
     assert response.status_code == 200, response.text
-    todo = session.get(TodoItem, response.json()['data']['id'])
+    todo = session.get(TodoItem, UUID(response.json()['data']['id']))
     assert todo.estimated_hours == Decimal(str(hours or 0))
     assert not session.exec(select(TaskReward)).all()
 
@@ -273,7 +273,7 @@ def test_zero_hours_completion_then_backfill_is_independent_and_idempotent(db, s
     actor[0] = boss
     if not self_created:
         assert client.post(f'/api/v1/todo/{todo_id}/approve').status_code == 200
-    todo = session.get(TodoItem, todo_id)
+    todo = session.get(TodoItem, UUID(todo_id))
     assert todo.status == TodoStatus.DONE
     assert not session.exec(select(TaskReward)).all()
     assert client.post(f'/api/v1/beli/rewards/{todo_id}/review', json={'action': 'approve', 'estimated_hours': 2}).status_code == 400
@@ -680,7 +680,7 @@ def test_self_created_task_still_needs_independent_reward_review(db):
         'our_entity_id': str(entity.id), 'due_at': (now_cn() + timedelta(days=1)).isoformat(), 'estimated_hours': 2})
     todo_id = result.json()['data']['id']
     assert client.post(f'/api/v1/todo/{todo_id}/submit').status_code == 200
-    assert session.get(TodoItem, todo_id).status == TodoStatus.DONE
+    assert session.get(TodoItem, UUID(todo_id)).status == TodoStatus.DONE
     assert account_for(session, employee.id)[1].balance == 2000
     assert client.post(f'/api/v1/beli/rewards/{todo_id}/review', json={'action': 'approve'}).status_code == 403
     actor[0] = boss
@@ -834,6 +834,10 @@ def test_all_l0_review_across_reporting_lines(db, monkeypatch, action):
     assert client.post(path, json={"comment": "test"}).status_code == 200
     actor[0] = boss
     assert client.get(base + "/team/pending").json()["data"] == []
-    assert client.post(f"{base}/{key}/approve").status_code in (400, 422)
+    expected = "已批准" if action == "approve" else "已驳回"
+    for retry in ("approve", "reject"):
+        conflict = client.post(f"{base}/{key}/{retry}", json={"comment": "stale"})
+        assert conflict.status_code == 409 and expected in conflict.json()["message"]
+    session.expire_all()
     assert employee.leave_annual_remaining == (4.5 if action == "approve" else 5)
     assert len(session.exec(select(BeliLedger).where(BeliLedger.kind == "leave")).all()) == int(action == "approve")

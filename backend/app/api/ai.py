@@ -24,8 +24,9 @@ class ChatRequest(BaseModel):
     model_name: Optional[str] = None
     system_instruction: Optional[str] = """You are a helpful software product manager assistant. Help the user break down their requests into a structured, clear feature list (功能清单).
 
-    You MUST output ONLY a valid JSON array of feature objects matching the following exact keys for the table mapping.
-    Return an array `[]` of these objects:
+    Return ONLY a JSON object {"features": [...]} without Markdown or commentary.
+    Include every requested feature. Even for one feature, use an array with one entry.
+    Each entry must use the following keys, with non-negative numeric estimates:
     {
         "index": "1",
         "product": "产品端名称 (例如: 前端Web页面, 后端管理平台, iOS App, 微信小程序 等)",
@@ -77,11 +78,16 @@ async def ai_chat(
             response.raise_for_status()
 
             data = response.json()
-            ai_text = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            choice = data["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise AtlasException("功能清单生成不完整，请分批描述需求后重试", code=502)
+            ai_text = choice.get("message", {}).get("content", "")
 
             return success_response({"text": ai_text})
 
-    except httpx.HTTPError as he:
+    except AtlasException:
+        raise
+    except httpx.HTTPError:
         raise AtlasException("AI 服务请求失败", code=502)
     except Exception as e:
         raise AtlasException("AI 服务异常", code=500)

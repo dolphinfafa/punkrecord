@@ -1,6 +1,7 @@
 """Summary-triggered attendance uses only synthetic data and an in-memory LLM."""
 import asyncio
 import json
+from uuid import UUID, uuid4
 from collections import deque
 from datetime import date, datetime
 
@@ -9,7 +10,7 @@ from sqlmodel import select
 
 from app.api import meeting as api
 from app.models.beli import BeliLedger, MorningAttendance
-from app.models.meeting import MeetingRecord, MeetingStatus
+from app.models.meeting import MeetingRecord, MeetingStatus, MeetingTranscriptSegment
 from app.schemas.meeting import SummarizeRequest
 from app.services.beli import _reconcile_recorded_days, reconcile_attendance
 from test_beli_workflow import db
@@ -87,7 +88,7 @@ def test_create_edit_and_background_worker_do_not_settle_before_summary(db, llm)
     response = client.post('/api/v1/meeting/records', data={
         'title': 'Draft morning', 'meeting_type': 'morning', 'meeting_date': '2026-10-15'})
     assert response.status_code == 200
-    row = session.get(MeetingRecord, response.json()['data']['id'])
+    row = session.get(MeetingRecord, UUID(response.json()['data']['id']))
     assert client.patch(f'/api/v1/meeting/records/{row.id}/transcript', json={
         'replace': True, 'segments': [{'speaker_id': 'speaker_1', 'content': 'Synthetic words'}]}).status_code == 200
     assert client.put(f'/api/v1/meeting/records/{row.id}/speakers', json={
@@ -158,7 +159,7 @@ def test_document_creation_does_not_charge_until_summary(db, llm):
         'title': 'Document morning', 'meeting_type': 'morning', 'meeting_date': '2026-10-15'},
         files={'transcript_file': ('meeting.docx', docx_bytes(employee.username + ': Synthetic notes'))})
     assert response.status_code == 200, response.text
-    row = session.get(MeetingRecord, response.json()['data']['id'])
+    row = session.get(MeetingRecord, UUID(response.json()['data']['id']))
     _reconcile_recorded_days(session.bind)
     assert row.attendance_snapshot is None and not attendance_ledger(session)
     summarize(db, row)
@@ -281,3 +282,51 @@ def test_accounting_failure_rolls_back_summary_and_attendance_together(db, llm, 
     assert row.summary is None and row.attendance_snapshot is None
     assert not attendance_ledger(session)
     assert not session.exec(select(MorningAttendance)).all()
+
+
+def test_blank_summary_inputs_leave_snapshot_and_ledger_untouched(db, llm):
+    session, *_, client = db
+    previous = draft(db, kind='other')
+    previous.summary = '历史内容'
+    row = draft(db)
+    generation = uuid4()
+    row.summary_generation_id = generation
+    row.summary = '原纪要'
+    row.status = MeetingStatus.SUMMARIZED
+    session.commit()
+    llm.append(('不应生成', 'ok'))
+    path = f'/api/v1/meeting/records/{row.id}/summarize'
+
+    def blocked(prompt):
+        response = client.post(path, json={'prompt': prompt, 'previous_meeting_id': str(previous.id)})
+        assert response.status_code == 400, response.text
+        session.refresh(row)
+        assert row.summary == '原纪要' and row.status == MeetingStatus.SUMMARIZED
+        assert row.summary_generation_id == generation and not row.attendance_snapshot
+        assert not attendance_ledger(session) and not session.exec(select(MorningAttendance)).all()
+        assert len(llm) == 1
+
+    for prompt in (None, '', '   ', '\t\n　', *api.SUMMARY_PRESETS):
+        blocked(prompt)
+    segment = MeetingTranscriptSegment(meeting_id=row.id, speaker_id='Speaker', content='　\n\t')
+    session.add(segment); session.commit()
+    blocked('只列出结论')
+    segment.content = '会议通过了验收方案'
+    session.commit()
+    blocked('　\n\t')
+
+
+@pytest.mark.parametrize('manual,prompt', [(True, '本周完成验收\n' + api.SUMMARY_PRESETS[0]), (False, ''), (False, None)])
+def test_summary_accepts_manual_or_nonblank_segments(db, llm, manual, prompt):
+    session, *_, client = db
+    row = draft(db, kind='other')
+    if not manual:
+        for i, content in enumerate(['  ', '验收完成']):
+            session.add(MeetingTranscriptSegment(meeting_id=row.id, segment_index=i, content=content))
+        session.commit()
+    llm.append(('新纪要', 'ok'))
+    payload = {'prompt': prompt} if prompt is not None else {}
+    response = client.post(f'/api/v1/meeting/records/{row.id}/summarize', json=payload)
+    assert response.status_code == 200 and '[DONE]' in response.text
+    session.refresh(row)
+    assert row.summary == '新纪要' and not llm

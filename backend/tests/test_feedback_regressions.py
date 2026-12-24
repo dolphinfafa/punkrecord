@@ -2,7 +2,7 @@
 import asyncio
 from datetime import date
 from io import BytesIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from docx import Document
@@ -135,6 +135,9 @@ def test_stage_deliverables_normalize_clear_and_preserve_patch_fields(db):
              ({'deliverables': None}, expected),
              ({'deliverables': ''}, ''),
              ({}, '')]
+    for size in (255, 256, 699, 30000):
+        draft = ('合同正文\n' * size)[:size - 9] + 'END-C6-84'
+        cases.append(({'deliverables': draft}, draft))
     for payload, text in cases:
         response = client.patch(path, json=payload)
         assert response.status_code == 200, response.text
@@ -203,7 +206,7 @@ def test_atomic_import_template_and_replacement_failure(db):
     result = client.post('/api/v1/meeting/records', data={'title': '  导入测试  ', 'meeting_type': 'other'},
                          files={'transcript_file': ('meeting.docx', docx_bytes("'employee'：正文有 O'Connor\n'外部'：测试"))})
     assert result.status_code == 200, result.text
-    row = session.get(MeetingRecord, result.json()['data']['id'])
+    row = session.get(MeetingRecord, UUID(result.json()['data']['id']))
     assert row.title == '导入测试'
     assert row.speaker_mapping == {'speaker_1': 'employee', 'speaker_2': '外部'}
     segments = session.exec(select(MeetingTranscriptSegment).where(MeetingTranscriptSegment.meeting_id == row.id)).all()
@@ -369,3 +372,33 @@ def test_delete_job_title_cleans_permission_links_with_foreign_keys():
         assert session.get(JobTitle, title.id) is None
         assert session.get(Permission, permission.id) is not None
         assert not session.exec(select(JobTitlePermission)).all()
+
+
+def test_feature_chat_uses_object_schema_and_rejects_truncated_output(db, monkeypatch):
+    import httpx
+    from app.api import ai
+
+    choices = iter(['stop', 'length'])
+    class Model:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, headers, json):
+            assert json['response_format'] == {'type': 'json_object'}
+            assert '"features"' in json['messages'][0]['content']
+            return httpx.Response(200, request=httpx.Request('POST', 'http://mock.local'),
+                                  json={'choices': [{'finish_reason': next(choices),
+                                                     'message': {'content': '{"features":[{"l2_feature":"检索"}]}'}}]})
+
+    monkeypatch.setattr(ai.httpx, 'AsyncClient', Model)
+    payload = {'messages': [{'role': 'user', 'parts': ['检索']}]}
+    client = db[-1]
+    assert '检索' in client.post('/api/v1/ai/chat', json=payload).json()['data']['text']
+    response = client.post('/api/v1/ai/chat', json=payload)
+    assert response.status_code == 502 and '不完整' in response.json()['message']

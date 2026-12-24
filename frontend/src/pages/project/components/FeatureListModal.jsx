@@ -3,67 +3,8 @@ import { X, Bot, Save, Sparkles, Send, Copy, Plus, Trash2, Download, CheckCircle
 import ReactMarkdown from 'react-markdown';
 import * as XLSX from 'xlsx';
 import client from '../../../api/client';
+import { emptyRow, FEATURE_COLUMNS, normalizeImportedRow, resolveFieldByHeader, parseFeatureReply } from '../../../utils/featureList';
 import './StageEditModal.css';
-
-const emptyRow = {
-    index: '',
-    product: '',
-    module: '',
-    l1_feature: '',
-    l2_feature: '',
-    description: '',
-    dev_backend: '',
-    dev_frontend: '',
-    dev_ui: '',
-    dev_product: ''
-};
-
-const FEATURE_COLUMNS = [
-    { key: 'index', label: '序号' },
-    { key: 'product', label: '产品' },
-    { key: 'module', label: '模块' },
-    { key: 'l1_feature', label: '一级功能' },
-    { key: 'l2_feature', label: '二级功能' },
-    { key: 'description', label: '功能说明' },
-    { key: 'dev_backend', label: '后端' },
-    { key: 'dev_frontend', label: '前端' },
-    { key: 'dev_ui', label: 'UI设计' },
-    { key: 'dev_product', label: '产品工时' },
-];
-
-const HEADER_ALIASES = {
-    index: ['序号', 'index', 'idx'],
-    product: ['产品', 'product'],
-    module: ['模块', '板块', 'module'],
-    l1_feature: ['一级功能', 'l1功能', 'l1_feature', '一级', '一级模块'],
-    l2_feature: ['二级功能', 'l2功能', 'l2_feature', '二级', '二级模块'],
-    description: ['功能说明', '新增功能说明', '说明', '描述', 'description'],
-    dev_backend: ['后端', '后端开发', '后端工时', 'dev_backend', 'backend'],
-    dev_frontend: ['前端', '前端开发', '前端工时', 'dev_frontend', 'frontend'],
-    dev_ui: ['ui设计', 'ui', 'ui工时', 'dev_ui'],
-    dev_product: ['产品工时', '产品规划', '产品经理', 'dev_product', 'pm'],
-};
-
-const normalizeHeader = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, '');
-
-const resolveFieldByHeader = (header) => {
-    const normalized = normalizeHeader(header);
-    for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
-        if (aliases.some((a) => normalizeHeader(a) === normalized)) {
-            return field;
-        }
-    }
-    return null;
-};
-
-const normalizeImportedRow = (row) => {
-    const next = { ...emptyRow };
-    Object.entries(row || {}).forEach(([header, value]) => {
-        const field = resolveFieldByHeader(header);
-        if (field) next[field] = String(value ?? '').trim();
-    });
-    return next;
-};
 
 const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
     const [tableData, setTableData] = useState([]);
@@ -225,19 +166,20 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
         setIsGenerating(true);
 
         try {
-            const apiMessages = newMessages.filter(m => m.role === 'user' || m.role === 'model');
+            const apiMessages = newMessages.map(({ role, parts }) => ({ role, parts }));
             const response = await client.post('/ai/chat', {
                 messages: apiMessages,
             });
 
             if (response.code === 0 && response.data?.text) {
-                setMessages(prev => [...prev, { role: 'model', parts: [response.data.text] }]);
+                const text = response.data.text;
+                setMessages(prev => [...prev, { role: 'model', parts: [text], rows: parseFeatureReply(text) }]);
             } else {
                 setMessages(prev => [...prev, { role: 'model', parts: ['(AI服务返回异常，请稍后重试)'] }]);
             }
         } catch (error) {
             console.error('AI Chat error:', error);
-            const errMsg = error.response ? JSON.stringify(error.response.data) : error.message;
+            const errMsg = error.response?.data?.message || error.message;
             setMessages(prev => [...prev, { role: 'model', parts: [`(网络或服务出错，可能需要检查代理: ${errMsg})`] }]);
         } finally {
             setIsGenerating(false);
@@ -251,26 +193,9 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
         }
     };
 
-    const handleApplyTable = (text) => {
-        // Try extracting JSON from markdown block if any
-        let jsonStr = text;
-        const jsonMatch = text.match(/```(?:json)?([\s\S]*?)```/);
-        if (jsonMatch) {
-            jsonStr = jsonMatch[1].trim();
-        }
-
-        try {
-            const parsed = JSON.parse(jsonStr);
-            if (Array.isArray(parsed)) {
-                setTableData(parsed);
-                alert('已成功覆盖至左侧表格！');
-            } else {
-                alert('AI 返回的数据格式不是标准的清单数组，无法解析！');
-            }
-        } catch (e) {
-            console.error("JSON parse failed", e, text);
-            alert('解析 AI 响应失败，因为返回内容不是标准 JSON 格式。');
-        }
+    const handleApplyTable = (rows) => {
+        setTableData(rows.map(row => ({ ...row })));
+        alert('已成功覆盖至左侧表格！');
     };
 
     const handleCellChange = (index, field, value) => {
@@ -296,7 +221,7 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
 
     return (
         <div className="stage-modal-overlay">
-            <div className="stage-modal-container" style={{ maxWidth: '1800px', width: '98vw', height: '95vh', display: 'flex', flexDirection: 'column' }}>
+            <div className="stage-modal-container feature-list-modal" style={{ maxWidth: '1800px', width: '98vw', height: '95vh', display: 'flex', flexDirection: 'column' }}>
                 <div className="stage-modal-header">
                     <h2 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <Sparkles size={20} className="text-primary" />
@@ -358,7 +283,7 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
                             </div>
                         </div>
 
-                        <div style={{ flex: 1, overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                        <div style={{ flex: 1, minHeight: '145px', overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                             <table style={{ minWidth: '1200px', width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.9rem' }}>
                                 <thead style={{ backgroundColor: '#f8fafc', color: '#475569', position: 'sticky', top: 0, zIndex: 10 }}>
                                     <tr>
@@ -443,7 +368,7 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
                     </div>
 
                     {/* Right Pane: AI Chat */}
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: '#f8fafc', minWidth: '400px' }}>
+                    <div className="feature-chat">
                         <div style={{ padding: '1rem 1.5rem', backgroundColor: 'white', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                 <Bot size={20} className="text-primary" />
@@ -453,14 +378,14 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
                         </div>
 
                         {/* Chat History */}
-                        <div style={{ flex: 1, overflowY: 'auto', padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                        <div className="feature-history">
                             {messages.map((msg, idx) => (
                                 <div key={idx} style={{
                                     display: 'flex',
                                     flexDirection: 'column',
                                     alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start'
                                 }}>
-                                    <div style={{
+                                    <div className="feature-bubble" style={{
                                         maxWidth: '90%',
                                         padding: '1rem',
                                         borderRadius: '0.5rem',
@@ -469,61 +394,50 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
                                         boxShadow: '0 1px 2px 0 rgba(0, 0, 0, 0.05)',
                                         border: msg.role !== 'user' ? '1px solid #e2e8f0' : 'none'
                                     }}>
-                                        {msg.role === 'model' && msg.parts[0].trim().startsWith('[') ? (() => {
-                                            try {
-                                                const parsedData = JSON.parse(msg.parts[0].replace(/```(?:json)?([\s\S]*?)```/g, '$1').trim());
-                                                return (
-                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                                                        <div style={{ fontSize: '0.9rem', color: '#16a34a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                            <CheckCircle2 size={16} /> <b>AI 已成功为您生成 {parsedData.length} 条结构化记录。</b>
-                                                        </div>
-                                                        <div style={{ maxHeight: '200px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '4px', backgroundColor: '#f8fafc', padding: '0.5rem' }}>
-                                                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', textAlign: 'left' }}>
-                                                                <thead>
-                                                                    <tr style={{ color: '#64748b', borderBottom: '1px solid #cbd5e1' }}>
-                                                                        <th style={{ padding: '4px' }}>产品</th>
-                                                                        <th style={{ padding: '4px' }}>模块</th>
-                                                                        <th style={{ padding: '4px' }}>一级功能</th>
-                                                                        <th style={{ padding: '4px' }}>二级功能</th>
-                                                                    </tr>
-                                                                </thead>
-                                                                <tbody>
-                                                                    {parsedData.slice(0, 10).map((item, i) => (
-                                                                        <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                                                                            <td style={{ padding: '4px' }}>{item.product}</td>
-                                                                            <td style={{ padding: '4px' }}>{item.module}</td>
-                                                                            <td style={{ padding: '4px' }}>{item.l1_feature}</td>
-                                                                            <td style={{ padding: '4px' }}>{item.l2_feature}</td>
-                                                                        </tr>
-                                                                    ))}
-                                                                    {parsedData.length > 10 && (
-                                                                        <tr><td colSpan="4" style={{ padding: '4px', textAlign: 'center', color: '#94a3b8' }}>... 还有 {parsedData.length - 10} 条记录 ...</td></tr>
-                                                                    )}
-                                                                </tbody>
-                                                            </table>
-                                                        </div>
-                                                        <span style={{ fontSize: '0.8rem', color: '#64748b' }}>下方点击按钮即可将全部明细覆盖至您的主表内。</span>
-                                                    </div>
-                                                );
-                                            } catch {
-                                                // Fallback if parsing fails despite starting with [
-                                                return (
-                                                    <div className="markdown-prose" style={{ color: 'inherit', fontSize: '0.9rem' }}>
-                                                        <ReactMarkdown>{msg.parts[0]}</ReactMarkdown>
-                                                    </div>
-                                                );
-                                            }
-                                        })() : (
+                                        {msg.rows ? (
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                                <div style={{ fontSize: '0.9rem', color: '#16a34a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                    <CheckCircle2 size={16} /> <b>AI 已成功为您生成 {msg.rows.length} 条结构化记录。</b>
+                                                </div>
+                                                <div style={{ maxHeight: '200px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '4px', backgroundColor: '#f8fafc', padding: '0.5rem' }}>
+                                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', textAlign: 'left' }}>
+                                                        <thead>
+                                                            <tr style={{ color: '#64748b', borderBottom: '1px solid #cbd5e1' }}>
+                                                                <th style={{ padding: '4px' }}>产品</th>
+                                                                <th style={{ padding: '4px' }}>模块</th>
+                                                                <th style={{ padding: '4px' }}>一级功能</th>
+                                                                <th style={{ padding: '4px' }}>二级功能</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {msg.rows.slice(0, 10).map((item, i) => (
+                                                                <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                                                                    <td style={{ padding: '4px' }}>{item.product}</td>
+                                                                    <td style={{ padding: '4px' }}>{item.module}</td>
+                                                                    <td style={{ padding: '4px' }}>{item.l1_feature}</td>
+                                                                    <td style={{ padding: '4px' }}>{item.l2_feature}</td>
+                                                                </tr>
+                                                            ))}
+                                                            {msg.rows.length > 10 && (
+                                                                <tr><td colSpan="4" style={{ padding: '4px', textAlign: 'center', color: '#94a3b8' }}>... 还有 {msg.rows.length - 10} 条记录 ...</td></tr>
+                                                            )}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                                <span style={{ fontSize: '0.8rem', color: '#64748b' }}>下方点击按钮即可将全部明细覆盖至您的主表内。</span>
+                                            </div>
+                                        ) : (
                                             <div className="markdown-prose" style={{ color: 'inherit', fontSize: '0.9rem' }}>
                                                 <ReactMarkdown>{msg.parts[0]}</ReactMarkdown>
                                             </div>
                                         )}
                                     </div>
-                                    {msg.role === 'model' && idx > 0 && msg.parts[0].includes('index') && (
+                                    {msg.rows === null && <small>未识别到完整功能清单，表格未修改。请重新生成。</small>}
+                                    {msg.rows && (
                                         <div style={{ marginTop: '0.5rem' }}>
                                             <button
                                                 className="btn-link"
-                                                onClick={() => handleApplyTable(msg.parts[0])}
+                                                onClick={() => handleApplyTable(msg.rows)}
                                                 style={{ fontSize: '0.875rem', display: 'flex', alignItems: 'center', gap: '4px' }}
                                             >
                                                 <Copy size={14} /> 解析并覆盖至左侧表格

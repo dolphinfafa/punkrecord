@@ -547,13 +547,27 @@ export default function MeetingDetailPage() {
 
     const handleGenerateSummary = async () => {
         if (rosterBlocksSummary || summaryStreaming) return;
+        if (summaryPrompt && !summaryPrompt.trim()) {
+            alert('自定义提示词不能只有空白，请清空或填写有效内容');
+            return;
+        }
+        const promptText = summaryPrompt || selectedPresetPrompt;
+        const notes = PRESET_PROMPTS.reduce((text, { value }) =>
+            value ? text.replaceAll(value, '') : text, promptText);
+        if (segments.length ? !segments.some(seg => seg.content?.trim()) : !notes.trim()) {
+            alert(segments.length ? '转写正文不能为空，请补充会议内容' : '请填写本次会议记录，不能仅使用预设或上次纪要');
+            return;
+        }
+        if (transcriptChanged) {
+            alert('请先保存修改后的转写文稿，再生成纪要');
+            return;
+        }
         const previousSummary = meeting.summary || '';
         try {
             setSummaryStreaming(true);
             setSummary('');
             const token = localStorage.getItem('token');
             const body = {};
-            const promptText = summaryPrompt || selectedPresetPrompt;
             if (promptText) body.prompt = promptText;
             if (previousMeetingId) body.previous_meeting_id = previousMeetingId;
             if (roster?.enabled) body.attendance_roster_version = roster.version;

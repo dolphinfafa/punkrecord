@@ -429,13 +429,8 @@ export default function ProjectDetailPage() {
                     stage={featureListStage}
                     onClose={() => setFeatureListStage(null)}
                     onSave={async (data) => {
-                        await projectApi.updateProjectStage(project.id, featureListStage.id, data);
-                        const stagesRes = await projectApi.getProjectStages(project.id);
-                        const updatedStages = stagesRes.data || [];
-                        setStages(updatedStages);
-                        const updated = updatedStages.find(s => s.id === featureListStage.id);
-                        if (updated) setFeatureListStage(updated);
-                        loadData();
+                        const { data: updated } = await projectApi.updateProjectStage(project.id, featureListStage.id, data);
+                        setStages(prev => prev.map(stage => stage.id === updated.id ? updated : stage));
                     }}
                 />
             )}

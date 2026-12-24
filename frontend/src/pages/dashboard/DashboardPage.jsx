@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { todoApi } from '@/api/todo';
+import { todoApi, reviewLeave } from '@/api/todo';
 import iamApi from '@/api/iam';
 import changelogApi from '@/api/changelog';
 import { useAuth } from '@/contexts/AuthContext';
@@ -170,30 +170,29 @@ export default function DashboardPage() {
         setTeamPendingLeaves(teamPendingRes?.data || []);
     };
 
-    const handleApproveLeave = async (leaveId) => {
+    const handleReviewLeave = async (leaveId, action, comment) => {
+        setLeaveReviewingId(leaveId);
         try {
-            setLeaveReviewingId(leaveId);
-            await todoApi.approveLeave(leaveId);
-            await refreshLeavePanels();
+            const notice = await reviewLeave(leaveId, action, comment);
+            setTeamPendingLeaves(prev => prev.filter(row => row.id !== leaveId));
+            try {
+                await refreshLeavePanels();
+            } catch {
+                alert((notice || '审批已提交') + '，列表刷新失败，请手动刷新');
+                return;
+            }
+            if (notice) alert(notice);
         } catch (error) {
-            alert(error.message || '审批失败');
+            alert(error.response?.data?.message || error.message || '审批失败');
         } finally {
             setLeaveReviewingId(null);
         }
     };
 
-    const handleRejectLeave = async (leaveId) => {
+    const handleApproveLeave = (id) => handleReviewLeave(id, 'approve');
+    const handleRejectLeave = (id) => {
         const comment = window.prompt('请输入驳回原因', '请假时间冲突');
-        if (comment === null) return;
-        try {
-            setLeaveReviewingId(leaveId);
-            await todoApi.rejectLeave(leaveId, comment || '请假申请未通过');
-            await refreshLeavePanels();
-        } catch (error) {
-            alert(error.message || '驳回失败');
-        } finally {
-            setLeaveReviewingId(null);
-        }
+        if (comment !== null) return handleReviewLeave(id, 'reject', comment || '请假申请未通过');
     };
 
     const isL0 = myProfile?.level === 0;

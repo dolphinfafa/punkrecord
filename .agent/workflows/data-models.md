@@ -89,7 +89,7 @@
 | 模型 | 说明 |
 |------|------|
 | `Project` | 项目（our_entity_id 可选） |
-| `ProjectStage` | 项目阶段 |
+| `ProjectStage` | 项目阶段。`deliverables` 存放备注和合同草稿，迁移 `20261224_0001` 将 MySQL 旧列扩为可空 `LONGTEXT`，已扩容则跳过。SQLite 使用 `TEXT`。降级保留宽列，避免截断正文 |
 | `ProjectMember` | 项目成员 |
 
 ### 合同管理

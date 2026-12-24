@@ -68,3 +68,15 @@ export const todoApi = {
     approveLeave: (leaveId) => client.post(`/todo/leaves/${leaveId}/approve`),
     rejectLeave: (leaveId, comment) => client.post(`/todo/leaves/${leaveId}/reject`, { comment }),
 };
+
+// A stale approval dialog can submit after another reviewer has finished.
+export async function reviewLeave(leaveId, action, comment) {
+    try {
+        if (action === 'approve') await todoApi.approveLeave(leaveId);
+        else await todoApi.rejectLeave(leaveId, comment);
+        return '';
+    } catch (err) {
+        if (err.response?.status !== 409) throw err;
+        return err.response.data?.message || '该请假申请已处理，无需重复审批';
+    }
+}

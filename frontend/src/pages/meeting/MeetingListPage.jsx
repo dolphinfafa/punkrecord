@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { meetingApi } from '@/api/meeting';
 import { format } from 'date-fns';
-import { Mic, Plus, Trash2, Loader2, Search } from 'lucide-react';
+import { ChevronDown, Mic, Plus, Trash2, Loader2, Search } from 'lucide-react';
 import UploadAudioModal from './components/UploadAudioModal';
 import './MeetingListPage.css';
 import Pagination from '@/components/common/Pagination';
@@ -41,6 +41,7 @@ function formatDuration(seconds) {
 export default function MeetingListPage() {
     const navigate = useNavigate();
     const [meetings, setMeetings] = useState([]);
+    const [expandedId, setExpandedId] = useState(null);
     const [total, setTotal] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -157,8 +158,19 @@ export default function MeetingListPage() {
                 </div>
             ) : (
                 <>
-                    <div className="meeting-table-wrapper">
+                    <div className="meeting-table-wrapper" tabIndex={0} role="region" aria-label="会议列表，可横向滚动">
                         <table className="meeting-table">
+                            <colgroup>
+                                <col style={{ width: 92 }} />
+                                <col />
+                                <col style={{ width: 116 }} />
+                                <col style={{ width: 96 }} />
+                                <col style={{ width: 94 }} />
+                                <col style={{ width: 82 }} />
+                                <col style={{ width: 124 }} />
+                                <col style={{ width: 166 }} />
+                                <col style={{ width: 64 }} />
+                            </colgroup>
                             <thead>
                                 <tr>
                                     <th>ID</th>
@@ -174,6 +186,7 @@ export default function MeetingListPage() {
                             </thead>
                             <tbody>
                                 {meetings.map((meeting) => {
+                                    const expanded = expandedId === meeting.id;
                                     const statusInfo = getStatusInfo(meeting.status);
                                     return (
                                         <tr key={meeting.id} onClick={() => { if (window.getSelection().toString()) return; handleRowClick(meeting.id); }} className="meeting-row">
@@ -183,14 +196,23 @@ export default function MeetingListPage() {
                                             <td className="col-title">
                                                 <div className="meeting-title-cell">
                                                     <Mic size={16} className="title-icon" />
-                                                    <div>
-                                                        <span>{meeting.title}</span>
+                                                    <div className={expanded ? 'meeting-preview expanded' : 'meeting-preview'}>
+                                                        <span title={meeting.title}>{meeting.title}</span>
                                                         {meeting.attendees && meeting.attendees.length > 0 && (
-                                                            <div className="meeting-attendees-sub">
+                                                            <div className="meeting-attendees-sub" title={meeting.attendees.join('、')}>
                                                                 {meeting.attendees.join('、')}
                                                             </div>
                                                         )}
                                                     </div>
+                                                    <button type="button" className="meeting-expand"
+                                                        aria-expanded={expanded}
+                                                        aria-label={expanded ? '收起会议标题和参会人' : '展开会议标题和参会人'}
+                                                        onClick={e => {
+                                                            e.stopPropagation();
+                                                            setExpandedId(expanded ? null : meeting.id);
+                                                        }}>
+                                                        <ChevronDown size={16} />
+                                                    </button>
                                                 </div>
                                             </td>
                                             <td className="col-date">
@@ -207,7 +229,7 @@ export default function MeetingListPage() {
                                                 </span>
                                             </td>
                                             <td className="col-duration">{formatDuration(meeting.duration_seconds)}</td>
-                                            <td className="col-creator">{meeting.creator_name || meeting.creator_id || '-'}</td>
+                                            <td className="col-creator" title={meeting.creator_name || meeting.creator_id}>{meeting.creator_name || meeting.creator_id || '-'}</td>
                                             <td className="col-time">
                                                 {meeting.created_at
                                                     ? format(new Date(meeting.created_at), 'yyyy-MM-dd HH:mm')
