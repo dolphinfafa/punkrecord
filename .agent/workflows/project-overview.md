@@ -612,7 +612,7 @@ ApprovalInstance
 - 目录：`backend/db_migrations/`
 - 策略：非破坏性迁移序列（扩展 -> 数据迁移 -> 收缩）
 - 开发库升级：先核实 Conda `punkrecord` 解释器，在 `backend/` 执行 `/opt/miniconda3/envs/punkrecord/bin/python scripts/upgrade_beli_dev.py`，由脚本校验开发环境、备份并迁移。
-- 当前开发库版本（2026-10-21）：`20261021_0001`，对应会议员工绑定；生产尚未部署，不因文档或 Git 同步自动升级。
+- 测试环境数据库 `punkrecord_local` 于 2026-12-24 升级到 `20261224_0001`，合同草稿列扩为 `LONGTEXT`。见[迁移验证](../test/report-2026-12-24.md)。本次未发布生产。
 
 ---
 

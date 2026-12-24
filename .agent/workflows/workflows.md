@@ -278,7 +278,7 @@ conda activate punkrecord
 | `DB_TYPE` | `mysql` |
 | `DB_HOST` | 见 `backend/.env` |
 | `DB_PORT` | 见 `backend/.env` |
-| `DB_NAME` | 本地开发: `punkrecord_local`，远程开发: `punkrecord_dev`，生产: `punkrecord_deploy` |
+| `DB_NAME` | 开发和测试使用服务器本机的 `punkrecord_local`，生产使用 `punkrecord_deploy` |
 | 驱动 | `pymysql`（已在 `requirements.txt`） |
 | 连接池 | `pool_pre_ping=True`，`pool_recycle=3600` |
 
@@ -287,7 +287,7 @@ conda activate punkrecord
 | 环境 | 库名 | 主机 | 端口 | 用途 |
 |------|------|------|------|------|
 | 本地开发 | `punkrecord_local` | `127.0.0.1` | `3306` | 日常开发，`.env` 默认连接此库 |
-| 远程开发 | `punkrecord_dev` | 见对应环境 `.env` | 见对应环境 `.env` | 共享开发数据（已停止直连） |
+| 旧共享开发库 | `punkrecord_dev` | 见对应环境 `.env` | 见对应环境 `.env` | 共享开发数据（已停止直连） |
 | 生产 | `punkrecord_deploy` | 见生产 `.env` | 见生产 `.env` | 生产环境 |
 
 **注意事项**：
