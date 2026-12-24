@@ -197,7 +197,7 @@ MCP `create_todo`、`create_bug`要求截止日期，预计工时默认 0；`upd
 |------|------|------|
 | POST | `/api/v1/todo/leaves` | 提交请假 |
 | GET | `/api/v1/todo/leaves/my` | 我的请假记录 |
-| GET | `/api/v1/todo/leaves/team/pending` | 待审批请假 |
+| GET | `/api/v1/todo/leaves/team/pending` | 在职 L0 查看全部待审批请假，其他主管查看直属下属 |
 | POST | `/api/v1/todo/leaves/{id}/approve` | 批准独立请假单、扣假期并记录流水，重算相关早会 |
 | POST | `/api/v1/todo/leaves/{id}/reject` | 驳回独立请假单，不改动 TodoItem |
 
@@ -261,7 +261,7 @@ MCP `create_todo`、`create_bug`要求截止日期，预计工时默认 0；`upd
 | POST | `/api/v1/ai/chat` | AI 对话（功能清单生成等） |
 | POST | `/api/v1/ai/chat-stream` | AI 流式对话（合同起草等） |
 
-> 当前默认 LLM 配置为 OpenAI 兼容网关 `https://l-llm.yios.cn/v1` 上的 GPT-5.6 Sol（`gpt-5.6-sol`）。`/ai` 路由保留旧 Gemini 模型名兼容：显式传入 `gemini/...` 时原样发送；短模型名仅对 `gemini-*` 自动补 `gemini/` 前缀，其他 OpenAI 兼容模型名保持原样。
+> 当前默认 LLM 配置为 OpenAI 兼容网关 `https://ark.cn-beijing.volces.com/api/v3` 上的 豆包 Seed 2.1 Lite（`doubao-seed-2-1-lite-260915`）。旧客户端传入的 model_name 仍可接收，实际调用由服务端统一选择模型。
 
 ### 企业大脑（Knowledge Base）
 
@@ -320,7 +320,7 @@ MCP `create_todo`、`create_bug`要求截止日期，预计工时默认 0；`upd
 **会议纪要上下文规则（v2.0.8，2026-08-31）**：
 - `summarize` 会先构造“会议基础信息”块，包含 `MeetingRecord.title`、`meeting_date` 和当前参会人员，再拼接上次会议纪要与当前转写文稿。
 - `meeting_date` 有值时以 ISO 日期格式（如 `2026-08-31`）传入模型；system prompt 明确要求模型把该字段作为会议时间/日期依据，避免输出“时间未注明”。
-- 会议纪要模型通过 `backend/.env` 的 `LITELLM_BASE_URL` / `LITELLM_MODEL` / `LITELLM_API_KEY` 配置；当前默认使用 `https://l-llm.yios.cn/v1` 上的 GPT-5.6 Sol（`gpt-5.6-sol`），真实 API key 不进入 Git。
+- 会议纪要模型通过 `backend/.env` 的 `LITELLM_BASE_URL` / `LITELLM_MODEL` / `LITELLM_API_KEY` 配置；当前默认使用 `https://ark.cn-beijing.volces.com/api/v3` 上的 豆包 Seed 2.1 Lite（`doubao-seed-2-1-lite-260915`），真实 API key 不进入 Git。
 
 ### 微信通知（WeChat Notification）
 

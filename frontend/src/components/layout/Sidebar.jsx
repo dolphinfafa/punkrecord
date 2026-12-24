@@ -26,7 +26,7 @@ import './Sidebar.css';
 const MENU_ITEMS = [
     { path: '/', label: '工作台', icon: LayoutDashboard, permission: null },
     { path: '/todo', label: '待办事项', icon: CheckSquare, permission: 'todo.read' },
-    { path: '/leave', label: '请假管理', icon: CalendarDays, permission: 'todo.read' },
+    { path: '/leave', label: '请假管理', icon: CalendarDays, permission: 'leave.read' },
     { path: '/beli', label: '贝利', icon: Wallet, permission: null },
     { path: '/iam', label: '用户管理', icon: Users, permission: 'iam.read' },
     { path: '/contract', label: '合同管理', icon: FileText, permission: 'contract.read' },

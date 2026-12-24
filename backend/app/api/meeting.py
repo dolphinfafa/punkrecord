@@ -1165,7 +1165,7 @@ async def summarize_meeting(
         }
 
         try:
-            async with httpx.AsyncClient(verify=False, timeout=120.0) as client:
+            async with httpx.AsyncClient(timeout=120.0) as client:
                 async with client.stream("POST", url, json=payload, headers=headers) as resp:
                     resp.raise_for_status()
                     async for line in resp.aiter_lines():

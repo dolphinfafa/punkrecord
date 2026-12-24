@@ -11,10 +11,10 @@ from fastapi import APIRouter, Depends, Query, UploadFile, File
 from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 from app.core.database import get_session
-from app.core.auth import require_permission
+from app.core.auth import get_current_user, require_permission
 from app.core.exceptions import NotFoundException, ValidationException
 from app.core.response import success_response
-from app.models.iam import User, OurEntity
+from app.models.iam import User, OurEntity, UserStatus
 from app.models.todo import (
     TodoItem, TodoStatus, TodoSourceType, TodoActionType,
     NotificationLog, NotificationChannel, NotificationStatus,
@@ -641,13 +641,39 @@ async def create_leave_request(
     return success_response(_enrich_leave(leave, session))
 
 
+def _leave_access(permission: str):
+    check = require_permission(permission)
+
+    async def authorize(current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+        if current_user.status == UserStatus.ACTIVE and current_user.manager_user_id is None:
+            return current_user
+        return await check(current_user, session)
+
+    return authorize
+
+
+def _require_leave_reviewer(session: Session, reviewer: User, applicant: User):
+    if reviewer.id != applicant.id:
+        if reviewer.manager_user_id is None:
+            return
+        visited = {applicant.id}
+        manager_id = applicant.manager_user_id
+        while manager_id and manager_id not in visited:
+            if manager_id == reviewer.id:
+                return
+            visited.add(manager_id)
+            manager = session.get(User, manager_id)
+            manager_id = manager.manager_user_id if manager else None
+    raise ValidationException("仅上级主管或 L0 可审批他人的请假申请")
+
+
 @router.get("/leaves/my", response_model=dict)
 async def list_my_leave_requests(
     status: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_permission("todo.read"))
+    current_user: User = Depends(_leave_access("todo.read"))
 ):
     """List current user's leave requests."""
     query = select(LeaveRequest).where(LeaveRequest.applicant_user_id == current_user.id)
@@ -670,23 +696,15 @@ async def list_my_leave_requests(
 @router.get("/leaves/team/pending", response_model=dict)
 async def list_team_pending_leave_requests(
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_permission("todo.read"))
+    current_user: User = Depends(_leave_access("todo.read"))
 ):
-    """List pending leave requests where current user is the applicant's direct manager."""
-    # Only find direct subordinates (users whose manager_user_id == current_user.id)
-    all_users = session.exec(select(User)).all()
-    managed_user_ids = [u.id for u in all_users if u.manager_user_id == current_user.id]
-
-    if not managed_user_ids:
-        return success_response([])
-
-    from sqlmodel import col
-    requests = session.exec(
-        select(LeaveRequest)
-        .where(col(LeaveRequest.applicant_user_id).in_(managed_user_ids))
-        .where(LeaveRequest.status == LeaveStatus.PENDING)
-        .order_by(LeaveRequest.created_at.desc())
-    ).all()
+    """L0 sees all pending requests. Other managers see direct reports."""
+    query = select(LeaveRequest).where(LeaveRequest.status == LeaveStatus.PENDING)
+    if current_user.manager_user_id is not None:
+        query = query.join(User, User.id == LeaveRequest.applicant_user_id).where(
+            User.manager_user_id == current_user.id
+        )
+    requests = session.exec(query.order_by(LeaveRequest.created_at.desc())).all()
     return success_response([_enrich_leave(item, session) for item in requests])
 
 
@@ -694,9 +712,9 @@ async def list_team_pending_leave_requests(
 async def approve_leave_request(
     leave_id: UUID,
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_permission("todo.write"))
+    current_user: User = Depends(_leave_access("todo.write"))
 ):
-    """Approve leave request by manager in the applicant's manager chain and deduct leave balance."""
+    """Approve leave request by L0 or a manager in the applicant's chain and deduct leave balance."""
     from app.models.beli import BeliPolicy
     session.exec(select(BeliPolicy).with_for_update()).first()
     leave = session.exec(select(LeaveRequest).where(LeaveRequest.id == leave_id).with_for_update()).first()
@@ -709,22 +727,7 @@ async def approve_leave_request(
     if not applicant:
         raise NotFoundException("未找到请假申请人")
 
-    # Check if current_user is in the applicant's manager chain
-    all_users = session.exec(select(User)).all()
-    user_map = {u.id: u for u in all_users}
-    is_manager = False
-    current = applicant
-    visited = set()
-    while current.manager_user_id and current.manager_user_id not in visited:
-        if current.manager_user_id == current_user.id:
-            is_manager = True
-            break
-        visited.add(current.id)
-        current = user_map.get(current.manager_user_id)
-        if not current:
-            break
-    if not is_manager:
-        raise ValidationException("仅上级主管可审批此请假申请")
+    _require_leave_reviewer(session, current_user, applicant)
 
     leave_days = _calc_leave_days(leave.start_at, leave.end_at, session)
     balance_field = _resolve_leave_balance_field(leave.leave_type)
@@ -760,9 +763,9 @@ async def reject_leave_request(
     leave_id: UUID,
     data: TodoReviewAction,
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_permission("todo.write"))
+    current_user: User = Depends(_leave_access("todo.write"))
 ):
-    """Reject leave request by manager in the applicant's manager chain."""
+    """Reject leave request by L0 or a manager in the applicant's chain."""
     leave = session.exec(select(LeaveRequest).where(LeaveRequest.id == leave_id)
                          .with_for_update().execution_options(populate_existing=True)).first()
     if not leave:
@@ -774,22 +777,7 @@ async def reject_leave_request(
     if not applicant:
         raise NotFoundException("未找到请假申请人")
 
-    # Check if current_user is in the applicant's manager chain
-    all_users = session.exec(select(User)).all()
-    user_map = {u.id: u for u in all_users}
-    is_manager = False
-    current = applicant
-    visited = set()
-    while current.manager_user_id and current.manager_user_id not in visited:
-        if current.manager_user_id == current_user.id:
-            is_manager = True
-            break
-        visited.add(current.id)
-        current = user_map.get(current.manager_user_id)
-        if not current:
-            break
-    if not is_manager:
-        raise ValidationException("仅上级主管可审批此请假申请")
+    _require_leave_reviewer(session, current_user, applicant)
 
     leave.status = LeaveStatus.REJECTED
     leave.approved_by_user_id = current_user.id

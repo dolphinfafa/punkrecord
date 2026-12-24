@@ -809,3 +809,31 @@ def test_historical_pending_review_requires_explicit_resubmission(db):
     actor[0] = boss
     assert client.post(f'/api/v1/todo/{todo.id}/approve').status_code == 200
     assert todo.submitted_at and todo.status == TodoStatus.DONE
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_all_l0_review_across_reporting_lines(db, monkeypatch, action):
+    session, boss, employee, peer, _, actor, client = db
+    root = User(username="root2", display_name="Other L0", profile_completed=True, must_change_password=False)
+    session.add(root)
+    session.commit()
+    actor[0] = employee
+    base = "/api/v1/todo/leaves"
+    result = client.post(base, json={"leave_type": "annual", "start_at": "2026-10-16T10:00:00",
+                                    "end_at": "2026-10-16T12:00:00"})
+    key = result.json()["data"]["id"]
+    path = f"{base}/{key}/{action}"
+    actor[0] = peer
+    assert client.get(base + "/team/pending").json()["data"] == []
+    assert client.post(path, json={"comment": "test"}).status_code in (400, 403, 422)
+    monkeypatch.setattr(settings, "ENFORCE_RBAC", True)
+    for reviewer in (boss, root):
+        actor[0] = reviewer
+        assert "leave.read" in client.get("/api/v1/auth/me").json()["data"]["permissions"]
+        assert [row["id"] for row in client.get(base + "/team/pending").json()["data"]] == [key]
+    assert client.post(path, json={"comment": "test"}).status_code == 200
+    actor[0] = boss
+    assert client.get(base + "/team/pending").json()["data"] == []
+    assert client.post(f"{base}/{key}/approve").status_code in (400, 422)
+    assert employee.leave_annual_remaining == (4.5 if action == "approve" else 5)
+    assert len(session.exec(select(BeliLedger).where(BeliLedger.kind == "leave")).all()) == int(action == "approve")

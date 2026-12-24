@@ -41,9 +41,9 @@ class Settings(BaseSettings):
     GEMINI_EMBEDDING_MODEL: str = "text-embedding-004"
 
     # OpenAI-compatible LLM (AI chat, contract drafting, meeting summary, WeChat fallback)
-    LITELLM_BASE_URL: str = "https://l-llm.yios.cn/v1"
+    LITELLM_BASE_URL: str = "https://ark.cn-beijing.volces.com/api/v3"
     LITELLM_API_KEY: str = ""
-    LITELLM_MODEL: str = "gpt-5.6-sol"
+    LITELLM_MODEL: str = "doubao-seed-2-1-lite-260915"
 
     # Knowledge Base
     CHROMADB_PATH: str = "./data/chromadb"

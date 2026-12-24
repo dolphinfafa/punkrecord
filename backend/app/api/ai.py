@@ -52,23 +52,14 @@ def _build_openai_messages(request: ChatRequest) -> list:
     return messages
 
 
-def _normalize_model_name(model: str) -> str:
-    """Keep direct OpenAI-compatible model names intact; prefix legacy Gemini names for LiteLLM."""
-    if "/" in model:
-        return model
-    if model.startswith("gemini-"):
-        return f"gemini/{model}"
-    return model
-
-
 @router.post("/chat", response_model=dict)
 async def ai_chat(
     request: ChatRequest,
     current_user: User = Depends(get_current_user)
 ):
-    """Chat with AI to generate feature lists in JSON format via LiteLLM."""
+    """Chat with AI to generate feature lists in JSON format via the configured model."""
     try:
-        model = _normalize_model_name(request.model_name or settings.LITELLM_MODEL)
+        model = settings.LITELLM_MODEL
 
         url = f"{settings.LITELLM_BASE_URL}/chat/completions"
         headers = {
@@ -81,7 +72,7 @@ async def ai_chat(
             "response_format": {"type": "json_object"},
         }
 
-        async with httpx.AsyncClient(verify=False, timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
 
@@ -91,9 +82,9 @@ async def ai_chat(
             return success_response({"text": ai_text})
 
     except httpx.HTTPError as he:
-        raise AtlasException(f"AI Network Error: {str(he)}", code=502)
+        raise AtlasException("AI 服务请求失败", code=502)
     except Exception as e:
-        raise AtlasException(f"AI Service Error: {str(e)}", code=500)
+        raise AtlasException("AI 服务异常", code=500)
 
 
 @router.post("/chat-stream")
@@ -101,11 +92,11 @@ async def ai_chat_stream(
     request: ChatRequest,
     current_user: User = Depends(get_current_user)
 ):
-    """Chat with AI using SSE streaming via LiteLLM."""
+    """Chat with AI using SSE streaming via the configured model."""
 
     async def generate_chunks():
         try:
-            model = _normalize_model_name(request.model_name or settings.LITELLM_MODEL)
+            model = settings.LITELLM_MODEL
 
             url = f"{settings.LITELLM_BASE_URL}/chat/completions"
             headers = {
@@ -118,11 +109,10 @@ async def ai_chat_stream(
                 "stream": True,
             }
 
-            async with httpx.AsyncClient(verify=False, timeout=300.0) as client:
+            async with httpx.AsyncClient(timeout=300.0) as client:
                 async with client.stream("POST", url, json=payload, headers=headers) as response:
                     if response.status_code != 200:
-                        error_text = await response.aread()
-                        yield f"data: {json.dumps({'error': f'API Error {response.status_code}: {error_text.decode()}'})}\n\n"
+                        yield f"data: {json.dumps({'error': f'API Error {response.status_code}'})}\n\n"
                         return
 
                     async for line in response.aiter_lines():
@@ -143,7 +133,7 @@ async def ai_chat_stream(
                             continue
 
         except Exception as e:
-            yield f"data: {json.dumps({'error': f'Stream failed: {str(e)}'})}\n\n"
+            yield f"data: {json.dumps({'error': 'AI 服务请求失败'})}\n\n"
 
     return StreamingResponse(
         generate_chunks(),

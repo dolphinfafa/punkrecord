@@ -145,14 +145,6 @@ function buildContextSummary(ctx) {
 }
 
 
-// ─── Available Models ────────────────────────────────────────────────────────
-const MODELS = [
-    { value: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (Default)' },
-    { value: 'gemini-2.0-flash', label: 'Flash 2.0 ⚡ (fast)' },
-    { value: 'gemini-2.5-pro-exp-03-25', label: 'Pro 2.5 ✨ (advanced)' },
-    { value: 'gemini-2.0-flash-thinking-exp', label: 'Flash Thinking 🧠' },
-    { value: 'gemini-1.5-pro', label: 'Pro 1.5' },
-];
 
 // ─── Context Info Panel ────────────────────────────────────────────────────────
 function ContextPanel({ ctx }) {
@@ -225,7 +217,6 @@ export default function ContractCanvasModal({ isOpen, stage, project, onClose, o
     const [isFullscreen, setIsFullscreen] = useState(true);
     const [contractCtx, setContractCtx] = useState(null);
     const [isExporting, setIsExporting] = useState(false);
-    const [selectedModel, setSelectedModel] = useState('gemini-3.1-pro-preview');
     const [isSaving, setIsSaving] = useState(false);
     const [saveMsg, setSaveMsg] = useState(null); // null | 'ok' | 'err'
     const messagesEndRef = useRef(null);
@@ -285,7 +276,6 @@ ${contractContent || '（空）'}
                 },
                 body: JSON.stringify({
                     messages: apiMessages,
-                    model_name: selectedModel,
                     system_instruction: getSystemPrompt(),
                 }),
             });
@@ -418,24 +408,7 @@ ${contractContent || '（空）'}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         {/* Model selector */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem' }}>
-                            <select
-                                value={selectedModel}
-                                onChange={e => setSelectedModel(e.target.value)}
-                                disabled={isGenerating}
-                                style={{
-                                    backgroundColor: 'rgba(255,255,255,0.12)',
-                                    color: 'white', border: '1px solid rgba(255,255,255,0.25)',
-                                    borderRadius: '6px', padding: '0.35rem 0.5rem',
-                                    fontSize: '0.78rem', cursor: 'pointer',
-                                    outline: 'none', maxWidth: '200px',
-                                }}
-                            >
-                                {MODELS.map(m => (
-                                    <option key={m.value} value={m.value} style={{ backgroundColor: '#1e3a5f', color: 'white' }}>
-                                        {m.label}
-                                    </option>
-                                ))}
-                            </select>
+                            <span>豆包</span>
                         </div>
                         <div style={{ width: '1px', height: '24px', backgroundColor: 'rgba(255,255,255,0.2)' }} />
                         <button

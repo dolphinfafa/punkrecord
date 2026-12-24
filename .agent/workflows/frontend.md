@@ -76,7 +76,7 @@
 | `/profile-setup` | 首次登录档案完善页（`pages/auth/ProfileSetupPage`）- 新密码/确认密码输入限制中文 |
 | `/` | 仪表盘 |
 | `/todo` | 任务管理（看板/列表双视图，看板已完成列懒加载折叠，列表分页） |
-| `/leave` | 独立请假管理 |
+| `/leave` | 独立请假管理，使用 /auth/me 派生的 leave.read 权限。在职 L0 和拥有 todo.read 的用户可进入 |
 | `/beli` | 贝利、假期、独立奖励审核、考勤与商城 |
 | `/iam/users` | 用户管理 |
 | `/iam/entities` | 实体管理 |

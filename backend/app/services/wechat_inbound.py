@@ -339,7 +339,7 @@ async def _llm_reply(user: User, text: str) -> str:
         facts=facts if facts is not None else _FACTS_UNAVAILABLE
     )
     try:
-        async with httpx.AsyncClient(timeout=60.0, verify=False) as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
                 f"{settings.LITELLM_BASE_URL}/chat/completions",
                 headers={"Authorization": f"Bearer {settings.LITELLM_API_KEY}"},

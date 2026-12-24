@@ -134,6 +134,8 @@ async def get_me(
     """Get current authenticated user's profile"""
     from app.models.iam import JobTitle
     permissions = get_user_permissions(current_user, session)
+    if current_user.manager_user_id is None or "todo.read" in permissions:
+        permissions = [*permissions, "leave.read"]
     job_title_name = None
     if current_user.job_title_id:
         jt = session.get(JobTitle, current_user.job_title_id)

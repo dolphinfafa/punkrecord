@@ -72,7 +72,6 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
     const [isGenerating, setIsGenerating] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [saveSuccess, setSaveSuccess] = useState(false);
-    const [selectedModel, setSelectedModel] = useState('gemini/gemini-3.1-pro-preview');
     const messagesEndRef = useRef(null);
     const uploadInputRef = useRef(null);
 
@@ -229,7 +228,6 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
             const apiMessages = newMessages.filter(m => m.role === 'user' || m.role === 'model');
             const response = await client.post('/ai/chat', {
                 messages: apiMessages,
-                model_name: selectedModel
             });
 
             if (response.code === 0 && response.data?.text) {
@@ -451,17 +449,7 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
                                 <Bot size={20} className="text-primary" />
                                 AI 列单助手
                             </h3>
-                            <select
-                                value={selectedModel}
-                                onChange={(e) => setSelectedModel(e.target.value)}
-                                style={{
-                                    padding: '4px 8px', borderRadius: '4px', border: '1px solid #cbd5e1',
-                                    fontSize: '0.85rem', backgroundColor: '#f1f5f9', cursor: 'pointer', outline: 'none'
-                                }}
-                            >
-                                <option value="gemini/gemini-3.1-pro-preview">Gemini 3.1 Pro</option>
-                                <option value="gemini/gemini-3.1-flash-lite-preview">Gemini 3.1 Flash</option>
-                            </select>
+                            <span>豆包</span>
                         </div>
 
                         {/* Chat History */}

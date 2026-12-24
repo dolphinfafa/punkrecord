@@ -87,7 +87,7 @@ function App() {
             <Route index element={<DashboardPage />} />
             <Route path="todo" element={<PermissionRoute permission="todo.read"><TodoPage /></PermissionRoute>} />
             <Route path="beli" element={<BeliPage />} />
-            <Route path="leave" element={<PermissionRoute permission="todo.read"><LeavePage /></PermissionRoute>} />
+            <Route path="leave" element={<PermissionRoute permission="leave.read"><LeavePage /></PermissionRoute>} />
             <Route path="iam" element={<PermissionRoute permission="iam.read"><IAMLayout /></PermissionRoute>}>
               <Route path="users" element={<UserListPage />} />
               <Route path="entities" element={<EntityListPage />} />
