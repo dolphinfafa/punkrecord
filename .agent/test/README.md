@@ -4,6 +4,8 @@
 
 2026-12-24 测试环境部署见[验证报告](report-2026-12-24.md)。运行 `node --test frontend/tests/featureList.test.js` 验证清单解析。浏览器回归使用 `BROWSER_ATTENDANCE_FIXTURE=1` 和全新的隔离服务，执行 `node scripts/test-local-fixes-ui.cjs`。两个地址均须使用本机回环地址，业务请求转入临时库。
 
+2.1.4 发布见[更新日志](../../updates/2.1.4.md)与[生产验证](report-2026-12-25.md)。迁移 `20261224_0001` 对已有 LONGTEXT 的库跳过改列。
+
 2.1.3 发布范围与测试见 [版本说明](../../updates/2.1.3.md) 和 [验证报告](report-2026-12-08.md)；重点回归 L0 奖励预览、任务弹窗及会议 MCP。
 
 2.1.2 当日早会考勤及发布见 [工作记录](../../milestone/2026-11-24.md) 和 [当日测试报告](report-2026-11-24.md)。后端运行 `tests/test_daily_attendance_roster.py`；浏览器使用 `BROWSER_ATTENDANCE_FIXTURE=1` 启动本机隔离 fixture，再运行 `node scripts/test-daily-attendance-ui.cjs`。模拟总结，无真实 LLM 或业务扣款。
@@ -87,4 +89,4 @@ PUNKRECORD_MYSQL_TESTS=1 /opt/miniconda3/envs/punkrecord/bin/python -m pytest -q
 - 使用现有Agent Token进行MCP实调时，仅选只读工具并注明last-used审计更新；无可用Token时不创建生产测试Token，明确“业务工具未实调”。JWT认证读取不得被描述为已测试真实密码登录。
 - 迁移通过不代表完成MySQL竞争测试；无隔离建库权限时仍记录跳过。外部ASR/LLM质量、真实存储写入及新余额/订单写入不能因只读冒烟通过而宣称已验证。
 
-*最后更新：2026-12-08*
+*最后更新：2026-12-25*
