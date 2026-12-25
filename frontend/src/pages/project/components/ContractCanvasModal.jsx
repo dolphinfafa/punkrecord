@@ -406,11 +406,6 @@ ${contractContent || '（空）'}
                         </div>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        {/* Model selector */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem' }}>
-                            <span>豆包</span>
-                        </div>
-                        <div style={{ width: '1px', height: '24px', backgroundColor: 'rgba(255,255,255,0.2)' }} />
                         <button
                             onClick={handleExportWord}
                             disabled={isExporting || !contractContent}

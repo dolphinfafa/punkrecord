@@ -374,7 +374,6 @@ const FeatureListModal = ({ isOpen, onClose, stage, onSave }) => {
                                 <Bot size={20} className="text-primary" />
                                 AI 列单助手
                             </h3>
-                            <span>豆包</span>
                         </div>
 
                         {/* Chat History */}
